@@ -1,42 +1,41 @@
 /**
- * Kartu "Kesimpulan Sinyal Otomatis" untuk trader pemula.
- * Menggabungkan hasil kalkulasi Rust (RSI 14, posisi harga vs EMA 9 & 21,
- * Buyer/Seller Pressure, Tembok Jual Terkuat, dan Kecepatan Pasar) menjadi
- * 1 status tindakan jelas + 3 Checklist Otomatis.
+ * Hero Bar & Kesimpulan Sinyal Koin Aktif (Desain Nyaman, Lapang, dan Fokus).
+ * Menampilkan identitas koin aktif (Avatar, Harga Live, 24j %, Tombol Favorit),
+ * status keputusan (PELUANG BELI / SIAP JUAL / TUNGGU DULU), 3 checklist otomatis,
+ * dan Saran Real-Time Entry, Take Profit (TP) & Stop Loss (SL).
  */
 
 import React, { useMemo } from 'react';
-import {
-  CheckCircle2,
-  Clock,
-  Sparkles,
-  TrendingDown,
-  TrendingUp,
-  XCircle,
-} from 'lucide-react';
+import { Check, Minus, Star } from 'lucide-react';
 import type { MarketResponse } from '../../types/market';
-import { formatIdrPrice } from '../../utils/formatters';
+import {
+  formatCompactIdr,
+  formatIdrPrice,
+  formatPercent,
+} from '../../utils/formatters';
+import { TokenAvatar } from '../common/TokenAvatar';
 
 interface SignalSummaryProps {
   market: MarketResponse | null;
+  coinName: string;
+  baseAsset: string;
+  isFavorite: boolean;
+  onToggleFavorite: () => void;
 }
 
 type SignalVerdict = 'buy' | 'sell' | 'wait';
 
-interface ChecklistItem {
-  label: string;
-  passed: boolean;
-  detail: string;
-}
-
-// Total fee beli + jual + pajak standar Indodax (Taker) = 0,51%
 const INDODAX_ROUND_TRIP_FEE_PCT = 0.51;
-// Minimal ruang kenaikan menuju Resistance agar profit menutup fee dengan aman
 const MIN_UPSIDE_TO_COVER_FEE_PCT = 0.8;
-// Batas jarak harga terhadap Tembok Jual Terkuat yang dianggap "mendekati Resistance"
 const NEAR_SELL_WALL_THRESHOLD_PCT = 0.8;
 
-export const SignalSummary: React.FC<SignalSummaryProps> = ({ market }) => {
+export const SignalSummary: React.FC<SignalSummaryProps> = ({
+  market,
+  coinName,
+  baseAsset,
+  isFavorite,
+  onToggleFavorite,
+}) => {
   const analysis = useMemo(() => {
     if (!market) return null;
 
@@ -53,7 +52,6 @@ export const SignalSummary: React.FC<SignalSummaryProps> = ({ market }) => {
     const latestEma21 =
       market.ema21.length > 0 ? market.ema21[market.ema21.length - 1].value : null;
 
-    // Hitung jarak persentase dari harga live menuju Tembok Jual Terkuat (Resistance)
     const upsideToResistancePct =
       sellWall && lastPrice > 0 && sellWall.price > lastPrice
         ? ((sellWall.price - lastPrice) / lastPrice) * 100
@@ -66,83 +64,57 @@ export const SignalSummary: React.FC<SignalSummaryProps> = ({ market }) => {
       upsideToResistancePct !== null &&
       upsideToResistancePct <= NEAR_SELL_WALL_THRESHOLD_PCT;
 
-    // Evaluasi posisi harga terhadap EMA 9 & EMA 21
-    const emaText =
+    const emaNote =
       latestEma9 !== null && latestEma21 !== null
         ? lastPrice >= latestEma9 && latestEma9 >= latestEma21
-          ? 'Harga di atas EMA 9 & EMA 21 (momentum naik aktif).'
+          ? 'Harga di atas EMA 9 & 21'
           : lastPrice < latestEma9 && latestEma9 < latestEma21
-            ? 'Harga di bawah EMA 9 & EMA 21 (tren jangka pendek masih turun).'
-            : 'Harga berada di area transisi antara EMA 9 dan EMA 21.'
-        : 'Data EMA 9 & EMA 21 sedang dihitung.';
+            ? 'Harga di bawah EMA 9 & 21'
+            : 'Area transisi EMA 9 & 21'
+        : 'Menghitung EMA';
 
-    // Tentukan status sinyal utama
     let verdict: SignalVerdict = 'wait';
-    let title = 'TUNGGU DULU (WAIT)';
+    let label = 'TUNGGU DULU';
     const reasons: string[] = [];
 
     if ((rsiValue !== null && rsiValue > 68) || isNearSellWall) {
       verdict = 'sell';
-      title = 'SIAP JUAL / TAKE PROFIT';
-
+      label = 'SIAP JUAL / TP';
       if (rsiValue !== null && rsiValue > 68) {
-        reasons.push(
-          `RSI(14) berada di level tinggi (${rsiValue.toFixed(1)} > 68), rawan koreksi turun.`
-        );
+        reasons.push(`RSI tinggi (${rsiValue.toFixed(1)}), rawan koreksi.`);
       }
       if (isNearSellWall && sellWall && upsideToResistancePct !== null) {
         reasons.push(
-          `Harga mendekati Tembok Jual terkuat di ${formatIdrPrice(
-            sellWall.price
-          )} (jarak hanya +${upsideToResistancePct.toFixed(2).replace('.', ',')}%).`
+          `Dekat Tembok Jual ${formatIdrPrice(sellWall.price)} (+${upsideToResistancePct
+            .toFixed(2)
+            .replace('.', ',')}%).`
         );
       }
-      reasons.push(emaText);
+      reasons.push(emaNote);
     } else if (!isQuiet && rsiValue !== null && rsiValue < 32 && buyerPct > 55) {
       verdict = 'buy';
-      title = 'PELUANG BELI (BUY)';
-
+      label = 'PELUANG BELI';
       reasons.push(
-        `RSI sudah jenuh jual (${rsiValue.toFixed(1)} < 32) & antrean beli lebih tebal dari jual (${buyerPct.toFixed(
+        `RSI jenuh jual (${rsiValue.toFixed(1)}) & tekanan beli lebih tebal (${buyerPct.toFixed(
           1
         )}% vs ${sellerPct.toFixed(1)}%).`
       );
       if (buyWall) {
-        reasons.push(
-          `Ada dukungan Tembok Beli terkuat di ${formatIdrPrice(buyWall.price)} sebagai area Support.`
-        );
+        reasons.push(`Support terkuat di ${formatIdrPrice(buyWall.price)}.`);
       }
-      reasons.push(emaText);
     } else {
       verdict = 'wait';
-      title = 'TUNGGU DULU (WAIT)';
-
+      label = 'TUNGGU DULU';
       if (isQuiet) {
-        reasons.push(
-          `Kecepatan transaksi masih "Sepi" (${market.activity.tradesLast1m} trx/mnt) — rawan spread lebar & order sulit laku.`
-        );
+        reasons.push(`Pasar sepi (${market.activity.tradesLast1m} trx/mnt).`);
+      } else if (rsiValue !== null && rsiValue >= 32 && rsiValue <= 68) {
+        reasons.push(`RSI netral (${rsiValue.toFixed(1)}), tunggu momentum.`);
+      } else if (rsiValue !== null && rsiValue < 32) {
+        reasons.push(`RSI rendah (${rsiValue.toFixed(1)}), tunggu tekanan beli > 55%.`);
       }
-      if (rsiValue !== null && rsiValue >= 32 && rsiValue <= 68) {
-        reasons.push(
-          `RSI berada di area netral (${rsiValue.toFixed(1)}, rentang 32–68) — belum ada sinyal jenuh jual/beli yang kuat.`
-        );
-      } else if (rsiValue !== null && rsiValue < 32 && buyerPct <= 55) {
-        reasons.push(
-          `RSI sudah rendah (${rsiValue.toFixed(1)}), tetapi tekanan beli belum dominan (${buyerPct.toFixed(
-            1
-          )}% ≤ 55%). Tunggu dorongan pembeli.`
-        );
-      }
-      reasons.push(emaText);
+      reasons.push(emaNote);
     }
 
-    // Checklist 1: RSI di Area Ideal (< 32 untuk entry pantulan)
-    const rsiIdeal = rsiValue !== null && rsiValue < 32;
-
-    // Checklist 2: Pasar Cukup Ramai (bukan "Sepi")
-    const marketActive = !isQuiet;
-
-    // Checklist 3: Potensi Profit Menutup Fee Indodax (ruang ke Resistance >= 0,8% > fee 0,51%)
     const range24hPct =
       market.low24h > 0 ? ((market.high24h - market.low24h) / market.low24h) * 100 : 0;
     const profitCoversFee =
@@ -150,142 +122,215 @@ export const SignalSummary: React.FC<SignalSummaryProps> = ({ market }) => {
         ? upsideToResistancePct >= MIN_UPSIDE_TO_COVER_FEE_PCT
         : range24hPct >= 1.5;
 
-    const profitDetail =
-      upsideToResistancePct !== null
-        ? `Ruang ke Resistance +${upsideToResistancePct
-            .toFixed(2)
-            .replace('.', ',')}% (Fee ${INDODAX_ROUND_TRIP_FEE_PCT.toFixed(2).replace('.', ',')}%)`
-        : `Volatilitas 24j ${range24hPct.toFixed(1).replace('.', ',')}%`;
-
-    const checklist: ChecklistItem[] = [
+    const checklist = [
       {
-        label: 'RSI di Area Ideal',
-        passed: rsiIdeal,
-        detail:
-          rsiValue !== null
-            ? `RSI ${rsiValue.toFixed(1)} (Target < 32)`
-            : 'Menunggu data RSI',
+        label: 'RSI Ideal',
+        passed: rsiValue !== null && rsiValue < 32,
+        meta: rsiValue !== null ? rsiValue.toFixed(1) : '-',
       },
       {
-        label: 'Pasar Cukup Ramai',
-        passed: marketActive,
-        detail: `${market.activity.status} (${market.activity.tradesLast1m} trx/mnt)`,
+        label: 'Pasar Ramai',
+        passed: !isQuiet,
+        meta: `${market.activity.tradesLast1m} trx/m`,
       },
       {
-        label: 'Potensi Profit Menutup Fee Indodax',
+        label: 'Tutup Fee 0,51%',
         passed: profitCoversFee,
-        detail: profitDetail,
+        meta:
+          upsideToResistancePct !== null
+            ? `+${upsideToResistancePct.toFixed(1).replace('.', ',')}%`
+            : `${range24hPct.toFixed(1).replace('.', ',')}%`,
       },
     ];
 
-    return { verdict, title, reasons, checklist };
+    const plan = market.tradePlan ?? {
+      entryPrice: lastPrice,
+      takeProfitPrice: lastPrice * 1.018,
+      takeProfitPct: 1.8,
+      netProfitPct: 1.8 - INDODAX_ROUND_TRIP_FEE_PCT,
+      stopLossPrice: lastPrice * 0.99,
+      stopLossPct: 1.0,
+      riskReward: 1.8,
+      basis: 'Target scalping standar setelah fee Indodax',
+    };
+
+    return { verdict, label, reasons, checklist, plan };
   }, [market]);
 
-  if (!analysis) {
-    return (
-      <section className="rounded-xl border border-[#232C3F] bg-[#121722] p-4 animate-pulse">
-        <div className="h-4 w-48 bg-slate-800 rounded mb-2" />
-        <div className="h-3 w-full max-w-md bg-slate-800/80 rounded" />
-      </section>
-    );
-  }
+  const change24h = market?.change24hPercent ?? 0;
+  const isUp = change24h >= 0;
 
-  const theme =
-    analysis.verdict === 'buy'
-      ? {
-          container: 'bg-emerald-950/35 border-emerald-500/45',
-          badge: 'bg-emerald-500 text-slate-950',
-          iconWrap: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40',
-          Icon: TrendingUp,
-        }
-      : analysis.verdict === 'sell'
-        ? {
-            container: 'bg-rose-950/35 border-rose-500/45',
-            badge: 'bg-rose-500 text-white',
-            iconWrap: 'bg-rose-500/20 text-rose-300 border-rose-500/40',
-            Icon: TrendingDown,
-          }
-        : {
-            container: 'bg-amber-950/20 border-amber-500/35',
-            badge: 'bg-amber-400 text-slate-950',
-            iconWrap: 'bg-amber-500/15 text-amber-300 border-amber-500/35',
-            Icon: Clock,
-          };
-
-  const VerdictIcon = theme.Icon;
+  const badgeClass =
+    analysis?.verdict === 'buy'
+      ? 'bg-emerald-500 text-zinc-950'
+      : analysis?.verdict === 'sell'
+        ? 'bg-rose-500 text-white'
+        : 'bg-amber-400/15 text-amber-300 border border-amber-400/30';
 
   return (
-    <section
-      className={`rounded-xl border p-4 transition-colors duration-300 ${theme.container}`}
-    >
-      <div className="flex flex-col gap-3">
-        {/* Baris Atas: Label Fitur + Badge Status Keputusan */}
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
-          <div className="flex items-center gap-2.5">
-            <div
-              className={`w-9 h-9 rounded-lg border flex items-center justify-center shrink-0 ${theme.iconWrap}`}
-            >
-              <VerdictIcon className="w-5 h-5" />
+    <section className="rounded-2xl border border-white/[0.06] bg-[#12161F] p-4 sm:p-5 space-y-4">
+      {/* Baris Atas: Identitas Koin + Harga Live + Verdict */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div className="flex flex-wrap items-center gap-3.5">
+          <TokenAvatar symbol={baseAsset} size="lg" />
+          <div>
+            <div className="flex items-center gap-2">
+              <h1 className="text-base sm:text-lg font-extrabold text-white tracking-tight">
+                {coinName}
+              </h1>
+              <span className="text-xs font-semibold text-zinc-500">
+                {market?.symbol ?? `${baseAsset}/IDR`}
+              </span>
+              <button
+                type="button"
+                onClick={onToggleFavorite}
+                title={isFavorite ? 'Hapus dari Favorit' : 'Tambahkan ke Favorit'}
+                className="p-1 rounded-lg hover:bg-white/[0.06] transition-colors"
+              >
+                <Star
+                  className={`w-4 h-4 ${
+                    isFavorite
+                      ? 'text-amber-400 fill-amber-400'
+                      : 'text-zinc-500 hover:text-zinc-200'
+                  }`}
+                />
+              </button>
             </div>
-            <div>
-              <div className="text-[11px] uppercase tracking-wider text-slate-400 font-semibold flex items-center gap-1">
-                <Sparkles className="w-3 h-3 text-sky-400" />
-                Kesimpulan Sinyal Otomatis ({market?.symbol})
-              </div>
-              <div className="mt-0.5 flex flex-wrap items-center gap-2">
+
+            <div className="flex flex-wrap items-baseline gap-2.5 mt-0.5">
+              <span className="text-2xl sm:text-3xl font-extrabold font-mono num-tabular text-white tracking-tight">
+                {market ? formatIdrPrice(market.lastPrice) : 'Memuat...'}
+              </span>
+              {market && (
                 <span
-                  className={`inline-flex items-center px-2.5 py-0.5 rounded-md text-xs sm:text-sm font-extrabold tracking-wide ${theme.badge}`}
+                  className={`text-xs font-mono num-tabular font-bold px-2 py-0.5 rounded-full ${
+                    isUp
+                      ? 'bg-emerald-500/15 text-emerald-400'
+                      : 'bg-rose-500/15 text-rose-400'
+                  }`}
                 >
-                  {analysis.title}
+                  {formatPercent(change24h)} (24j)
                 </span>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Statistik Ringkas 24j + Pill Keputusan Sinyal */}
+        <div className="flex flex-wrap items-center gap-4 lg:gap-5">
+          {market && (
+            <div className="flex items-center gap-4 text-xs">
+              <div>
+                <div className="text-[11px] text-zinc-500">High 24j</div>
+                <div className="font-mono num-tabular font-semibold text-zinc-200">
+                  {formatIdrPrice(market.high24h, false)}
+                </div>
+              </div>
+              <div>
+                <div className="text-[11px] text-zinc-500">Low 24j</div>
+                <div className="font-mono num-tabular font-semibold text-zinc-200">
+                  {formatIdrPrice(market.low24h, false)}
+                </div>
+              </div>
+              <div>
+                <div className="text-[11px] text-zinc-500">Volume 24j</div>
+                <div className="font-mono num-tabular font-semibold text-zinc-200">
+                  {formatCompactIdr(market.volume24hIdr)}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {analysis && (
+            <span
+              className={`px-3 py-1.5 rounded-full text-xs font-extrabold tracking-wide ${badgeClass}`}
+            >
+              {analysis.label}
+            </span>
+          )}
+        </div>
+      </div>
+
+      {/* Baris Bawah: Rencana Entry / TP / SL Real-Time + 3 Checklist */}
+      {analysis && analysis.plan.entryPrice > 0 && (
+        <div className="pt-3.5 border-t border-white/[0.06] space-y-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs font-mono num-tabular">
+            <div className="rounded-xl bg-[#0C1017] border border-white/[0.05] px-3.5 py-2.5 flex items-center justify-between">
+              <div>
+                <div className="text-[11px] font-sans text-zinc-500">Saran Entry</div>
+                <div className="text-sm font-bold text-white mt-0.5">
+                  {formatIdrPrice(analysis.plan.entryPrice)}
+                </div>
+              </div>
+              <span className="text-[11px] font-sans text-zinc-500">Live</span>
+            </div>
+
+            <div className="rounded-xl bg-[#0C1017] border border-emerald-500/20 px-3.5 py-2.5 flex items-center justify-between">
+              <div>
+                <div className="text-[11px] font-sans text-emerald-400 font-medium">
+                  Saran Take Profit (TP)
+                </div>
+                <div className="text-sm font-bold text-white mt-0.5">
+                  {formatIdrPrice(analysis.plan.takeProfitPrice)}
+                </div>
+              </div>
+              <div className="text-right">
+                <div className="text-xs font-bold text-emerald-400">
+                  +{analysis.plan.takeProfitPct.toFixed(1).replace('.', ',')}%
+                </div>
+                <div className="text-[10px] font-sans text-zinc-500">
+                  net +{analysis.plan.netProfitPct.toFixed(1).replace('.', ',')}%
+                </div>
+              </div>
+            </div>
+
+            <div className="rounded-xl bg-[#0C1017] border border-rose-500/20 px-3.5 py-2.5 flex items-center justify-between">
+              <div>
+                <div className="text-[11px] font-sans text-rose-400 font-medium">
+                  Saran Stop Loss (SL)
+                </div>
+                <div className="text-sm font-bold text-white mt-0.5">
+                  {formatIdrPrice(analysis.plan.stopLossPrice)}
+                </div>
+              </div>
+              <div className="text-right">
+                <div className="text-xs font-bold text-rose-400">
+                  -{analysis.plan.stopLossPct.toFixed(1).replace('.', ',')}%
+                </div>
+                <div className="text-[10px] font-sans text-zinc-500">
+                  R:R 1:{analysis.plan.riskReward.toFixed(1)}
+                </div>
               </div>
             </div>
           </div>
 
-          <span className="text-[11px] text-slate-400">
-            Gabungan RSI(14) + EMA 9/21 + Orderbook
-          </span>
-        </div>
-
-        {/* Poin Alasan Singkat */}
-        <ul className="space-y-1 text-xs text-slate-200 list-disc list-inside leading-relaxed">
-          {analysis.reasons.map((reason, idx) => (
-            <li key={idx}>{reason}</li>
-          ))}
-        </ul>
-
-        {/* 3 Checklist Otomatis */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
-          {analysis.checklist.map((item) => (
-            <div
-              key={item.label}
-              className={`rounded-lg border px-2.5 py-2 flex items-start gap-2 ${
-                item.passed
-                  ? 'bg-emerald-500/10 border-emerald-500/30'
-                  : 'bg-[#0B0E14]/70 border-[#232C3F]'
-              }`}
-            >
-              {item.passed ? (
-                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
-              ) : (
-                <XCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
-              )}
-              <div className="min-w-0">
-                <div
-                  className={`text-xs font-semibold leading-snug ${
-                    item.passed ? 'text-emerald-200' : 'text-slate-200'
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="text-zinc-400">{analysis.reasons.join(' · ')}</span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {analysis.checklist.map((item) => (
+                <span
+                  key={item.label}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium border ${
+                    item.passed
+                      ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-300'
+                      : 'bg-white/[0.03] border-white/[0.06] text-zinc-400'
                   }`}
                 >
-                  {item.label}
-                </div>
-                <div className="text-[11px] text-slate-400 font-mono num-tabular truncate">
-                  {item.detail}
-                </div>
-              </div>
+                  {item.passed ? (
+                    <Check className="w-3 h-3 text-emerald-400" />
+                  ) : (
+                    <Minus className="w-3 h-3 text-zinc-500" />
+                  )}
+                  <span>{item.label}</span>
+                  <span className="font-mono num-tabular text-[10px] opacity-80">
+                    {item.meta}
+                  </span>
+                </span>
+              ))}
             </div>
-          ))}
+          </div>
         </div>
-      </div>
+      )}
     </section>
   );
 };

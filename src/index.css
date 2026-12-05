@@ -6,10 +6,9 @@
   html,
   body {
     background-color: #0b0e14;
-    color: #f1f5f9;
+    color: #f4f4f5;
   }
 
-  /* Scrollbar tipis & bersih untuk dark mode terminal */
   ::-webkit-scrollbar {
     width: 6px;
     height: 6px;
@@ -20,7 +19,7 @@
   }
 
   ::-webkit-scrollbar-thumb {
-    background: #232c3f;
+    background: #222938;
     border-radius: 9999px;
   }
 
@@ -29,7 +28,15 @@
   }
 }
 
-/* Angka rata kolom agar tidak bergeser saat harga berubah tiap 2 detik */
 .num-tabular {
   font-variant-numeric: tabular-nums;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
 }

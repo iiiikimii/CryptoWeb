@@ -1,6 +1,5 @@
 /**
  * Interface TypeScript yang sinkron 1:1 dengan struct JSON di `rust_engine/src/models.rs`.
- * Jika Anda mengubah field di backend Rust, perbarui juga definisi di file ini.
  */
 
 export type TimeframeOption = '1' | '3' | '5';
@@ -10,7 +9,7 @@ export type RsiZone = 'oversold' | 'overbought' | 'neutral';
 export type ActivityLevel = 'quiet' | 'normal' | 'busy';
 
 export interface CandlePoint {
-  time: number; // UNIX timestamp dalam detik
+  time: number;
   open: number;
   high: number;
   low: number;
@@ -54,6 +53,17 @@ export interface MarketActivity {
   level: ActivityLevel;
 }
 
+export interface TradePlan {
+  entryPrice: number;
+  takeProfitPrice: number;
+  takeProfitPct: number;
+  netProfitPct: number;
+  stopLossPrice: number;
+  stopLossPct: number;
+  riskReward: number;
+  basis: string;
+}
+
 export interface MarketResponse {
   pair: string;
   symbol: string;
@@ -69,6 +79,7 @@ export interface MarketResponse {
   rsi: RsiSnapshot;
   orderbook: OrderbookAnalysis;
   activity: MarketActivity;
+  tradePlan?: TradePlan;
   updatedAt: number;
 }
 
@@ -82,10 +93,35 @@ export interface ScreenerCoin {
   volume24hIdr: number;
   high24h: number;
   low24h: number;
+  spreadPct?: number;
+  sparkline?: number[];
+}
+
+export interface DailyBuyPick {
+  pair: string;
+  symbol: string;
+  baseAsset: string;
+  name: string;
+  lastPrice: number;
+  change24hPercent: number;
+  volume24hIdr: number;
+  score: number;
+  setupLabel: string;
+  entryPrice: number;
+  takeProfitPrice: number;
+  takeProfitPct: number;
+  netProfitPct: number;
+  stopLossPrice: number;
+  stopLossPct: number;
+  riskReward: number;
+  reason: string;
+  sparkline?: number[];
 }
 
 export interface ScreenerResponse {
   coins: ScreenerCoin[];
+  dailyPicks?: DailyBuyPick[];
+  totalCoins?: number;
   updatedAt: number;
 }
 
@@ -97,8 +133,7 @@ export interface CoinOption {
 }
 
 /**
- * Daftar 12 koin IDR paling likuid di Indodax (sinkron dengan `LIQUID_IDR_COINS` di Rust).
- * Urutan & kode pair cocok dengan dropdown header dan tabel Radar Koin Aktif.
+ * Daftar fallback awal sebelum seluruh 400+ koin Indodax selesai dimuat dari `/api/screener`.
  */
 export const SUPPORTED_COINS: CoinOption[] = [
   { pair: 'btcidr', symbol: 'BTC/IDR', baseAsset: 'BTC', name: 'Bitcoin' },

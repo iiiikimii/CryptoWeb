@@ -1,11 +1,11 @@
 /**
- * Kalkulator Scalping Indodax (Kanan Bawah):
- * Membantu trader pemula menghitung titik impas (BEP), target profit (+1.5%),
- * dan batas cut loss (-1.0%) secara bersih SETELAH dipotong fee beli + jual + pajak Indodax (default 0.51%).
+ * Kalkulator Scalping Indodax — Desain Bersih & Presisi.
+ * Menghitung Harga BEP (Impas), Target Profit (+1,5%), dan Batas Cut Loss (-1,0%)
+ * bersih setelah potongan fee beli + jual + pajak Indodax (default 0,51%).
  */
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { Calculator, Lock, RefreshCw } from 'lucide-react';
+import { Lock, RefreshCw } from 'lucide-react';
 import {
   formatCoinVolume,
   formatIdrAmount,
@@ -16,31 +16,29 @@ import { InfoTooltip } from '../common/InfoTooltip';
 interface ScalpingCalculatorProps {
   livePrice: number;
   baseAsset: string;
+  embedded?: boolean;
 }
 
 export const ScalpingCalculator: React.FC<ScalpingCalculatorProps> = ({
   livePrice,
   baseAsset,
+  embedded = false,
 }) => {
-  // Default modal Rp 400.000 & total fee beli+jual+pajak Indodax 0.51%
   const [capitalInput, setCapitalInput] = useState<string>('400000');
   const [buyPriceInput, setBuyPriceInput] = useState<string>('');
   const [totalFeeInput, setTotalFeeInput] = useState<string>('0.51');
   const [syncLivePrice, setSyncLivePrice] = useState<boolean>(true);
 
-  // Sinkronkan input Harga Beli secara otomatis dengan harga live selama mode "Auto Live" aktif
   useEffect(() => {
     if (syncLivePrice && livePrice > 0) {
       setBuyPriceInput(String(livePrice));
     }
   }, [livePrice, syncLivePrice]);
 
-  // Saat berganti koin (baseAsset berubah), aktifkan kembali Auto Live agar harga tidak tertinggal dari koin sebelumnya
   useEffect(() => {
     setSyncLivePrice(true);
   }, [baseAsset]);
 
-  // Perhitungan BEP, Target Profit (+1.5%), dan Cut Loss (-1.0%) bersih setelah fee
   const calc = useMemo(() => {
     const capital = Math.max(0, Number(capitalInput.replace(/,/g, '.')) || 0);
     const buyPrice = Math.max(0, Number(buyPriceInput.replace(/,/g, '.')) || 0);
@@ -50,27 +48,21 @@ export const ScalpingCalculator: React.FC<ScalpingCalculatorProps> = ({
       return null;
     }
 
-    // Bagi rata total fee round-trip ke sisi beli dan sisi jual (misal 0.51% -> 0.255% beli & 0.255% jual)
     const halfFeeRate = totalFeePct / 100 / 2;
     const coinQty = capital / (buyPrice * (1 + halfFeeRate));
-
-    // Harga BEP (Impas): harga jual di mana hasil bersih setelah fee jual = modal awal persis
     const bepPrice = buyPrice * ((1 + halfFeeRate) / Math.max(0.0001, 1 - halfFeeRate));
 
-    // Target Profit (+1.5% di atas harga beli) beserta profit bersih Rupiah setelah fee
     const tpPrice = buyPrice * 1.015;
     const tpNetReceive = coinQty * tpPrice * (1 - halfFeeRate);
     const tpNetProfit = tpNetReceive - capital;
     const tpNetPct = (tpNetProfit / capital) * 100;
 
-    // Batas Cut Loss (-1.0% di bawah harga beli) beserta kerugian bersih Rupiah termasuk fee
     const slPrice = buyPrice * 0.99;
     const slNetReceive = coinQty * slPrice * (1 - halfFeeRate);
     const slNetLoss = slNetReceive - capital;
     const slNetPct = (slNetLoss / capital) * 100;
 
     return {
-      capital,
       coinQty,
       bepPrice,
       tpPrice,
@@ -83,18 +75,18 @@ export const ScalpingCalculator: React.FC<ScalpingCalculatorProps> = ({
   }, [capitalInput, buyPriceInput, totalFeeInput]);
 
   return (
-    <section className="rounded-xl border border-[#232C3F] bg-[#121722] p-4 flex flex-col gap-3.5">
-      {/* Header Kalkulator */}
+    <div
+      className={
+        embedded
+          ? 'p-4 flex flex-col gap-3.5'
+          : 'rounded-xl border border-[#1E2430] bg-[#10141C] p-4 flex flex-col gap-3.5'
+      }
+    >
+      {/* Baris Info + Tombol Auto Live */}
       <div className="flex items-center justify-between gap-2">
-        <div>
-          <h2 className="text-sm font-bold text-white flex items-center gap-1.5">
-            <Calculator className="w-4 h-4 text-sky-400" />
-            Kalkulator Scalping Indodax
-          </h2>
-          <p className="text-[11px] text-slate-400">
-            Hitung BEP, Take Profit & Cut Loss bersih setelah potongan fee
-          </p>
-        </div>
+        <span className="text-xs text-zinc-400">
+          Simulasi BEP, TP &amp; SL bersih potong fee
+        </span>
 
         <button
           type="button"
@@ -104,10 +96,9 @@ export const ScalpingCalculator: React.FC<ScalpingCalculatorProps> = ({
           }}
           className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium border transition-colors ${
             syncLivePrice
-              ? 'bg-sky-500/15 text-sky-300 border-sky-500/40'
-              : 'bg-[#181F2E] text-slate-300 border-[#2B364D] hover:text-white'
+              ? 'bg-[#171E2C] text-zinc-100 border-zinc-600'
+              : 'bg-[#0C1017] text-zinc-400 border-[#232B3A] hover:text-white'
           }`}
-          title="Klik untuk mengembalikan Harga Beli mengikuti harga pasar live"
         >
           {syncLivePrice ? (
             <>
@@ -117,19 +108,16 @@ export const ScalpingCalculator: React.FC<ScalpingCalculatorProps> = ({
           ) : (
             <>
               <Lock className="w-3 h-3" />
-              Harga Manual
+              Manual
             </>
           )}
         </button>
       </div>
 
-      {/* Form Input: Modal, Harga Beli, Total Fee */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+      {/* Form Input */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
         <div>
-          <label
-            htmlFor="calc-capital"
-            className="block text-[11px] font-medium text-slate-400 mb-1"
-          >
+          <label htmlFor="calc-capital" className="block text-[11px] text-zinc-500 mb-1">
             Modal (Rp)
           </label>
           <input
@@ -139,15 +127,12 @@ export const ScalpingCalculator: React.FC<ScalpingCalculatorProps> = ({
             step={10000}
             value={capitalInput}
             onChange={(e) => setCapitalInput(e.target.value)}
-            className="w-full bg-[#0B0E14] border border-[#2B364D] focus:border-sky-500 rounded-lg px-2.5 py-1.5 text-sm font-mono num-tabular text-white focus:outline-none"
+            className="w-full bg-[#0C1017] border border-[#232B3A] focus:border-zinc-400 rounded-lg px-2.5 py-1.5 text-sm font-mono num-tabular text-white focus:outline-none"
           />
         </div>
 
         <div>
-          <label
-            htmlFor="calc-buy-price"
-            className="block text-[11px] font-medium text-slate-400 mb-1"
-          >
+          <label htmlFor="calc-buy-price" className="block text-[11px] text-zinc-500 mb-1">
             Harga Beli (Rp)
           </label>
           <input
@@ -160,16 +145,13 @@ export const ScalpingCalculator: React.FC<ScalpingCalculatorProps> = ({
               setSyncLivePrice(false);
               setBuyPriceInput(e.target.value);
             }}
-            className="w-full bg-[#0B0E14] border border-[#2B364D] focus:border-sky-500 rounded-lg px-2.5 py-1.5 text-sm font-mono num-tabular text-white focus:outline-none"
+            className="w-full bg-[#0C1017] border border-[#232B3A] focus:border-zinc-400 rounded-lg px-2.5 py-1.5 text-sm font-mono num-tabular text-white focus:outline-none"
           />
         </div>
 
         <div>
-          <label
-            htmlFor="calc-fee"
-            className="block text-[11px] font-medium text-slate-400 mb-1"
-          >
-            Total Fee+Pajak (%)
+          <label htmlFor="calc-fee" className="block text-[11px] text-zinc-500 mb-1">
+            Fee+Pajak (%)
           </label>
           <input
             id="calc-fee"
@@ -179,58 +161,52 @@ export const ScalpingCalculator: React.FC<ScalpingCalculatorProps> = ({
             step={0.01}
             value={totalFeeInput}
             onChange={(e) => setTotalFeeInput(e.target.value)}
-            className="w-full bg-[#0B0E14] border border-[#2B364D] focus:border-sky-500 rounded-lg px-2.5 py-1.5 text-sm font-mono num-tabular text-white focus:outline-none"
+            className="w-full bg-[#0C1017] border border-[#232B3A] focus:border-zinc-400 rounded-lg px-2.5 py-1.5 text-sm font-mono num-tabular text-white focus:outline-none"
           />
         </div>
       </div>
 
-      {/* Estimasi Jumlah Koin */}
+      {/* Estimasi Aset Didapat */}
       {calc && (
-        <div className="text-[11px] text-slate-400 flex items-center justify-between bg-[#0B0E14] border border-[#232C3F] rounded-lg px-3 py-1.5 font-mono num-tabular">
-          <span>Estimasi Aset Didapat:</span>
-          <strong className="text-slate-200">
+        <div className="text-xs text-zinc-400 flex items-center justify-between bg-[#0C1017] border border-[#1B2230] rounded-lg px-3 py-1.5 font-mono num-tabular">
+          <span className="font-sans text-[11px] text-zinc-500">Estimasi Koin</span>
+          <span className="text-zinc-200 font-semibold">
             {formatCoinVolume(calc.coinQty)} {baseAsset}
-          </strong>
+          </span>
         </div>
       )}
 
-      {/* 3 Kartu Hasil: BEP, Target Profit (+1.5%), Cut Loss (-1.0%) */}
-      <div className="space-y-2">
-        {/* Harga BEP (Impas) */}
-        <div className="rounded-lg bg-amber-500/10 border border-amber-500/30 px-3 py-2 flex items-center justify-between gap-2">
+      {/* Hasil BEP, TP, SL */}
+      <div className="space-y-1.5">
+        <div className="rounded-lg bg-[#0C1017] border border-[#1B2230] px-3 py-2 flex items-center justify-between gap-2">
           <div>
-            <div className="text-xs font-semibold text-amber-300 inline-flex items-center gap-1.5">
-              <span>Harga BEP (Titik Impas)</span>
+            <div className="text-xs font-medium text-amber-300 inline-flex items-center gap-1">
+              <span>Harga BEP (Impas)</span>
               <InfoTooltip
                 title="Harga BEP (Break Even Point)"
                 description="Harga jual minimal agar modal Anda kembali utuh setelah dipotong fee beli, fee jual, dan pajak Indodax. Anda baru benar-benar profit jika menjual di atas harga ini."
                 align="left"
               />
             </div>
-            <div className="text-[11px] text-slate-400">
-              Jual di atas harga ini baru mulai cuan
-            </div>
+            <div className="text-[10px] text-zinc-500">Titik impas setelah fee</div>
           </div>
           <div className="text-right font-mono num-tabular">
-            <div className="text-sm font-bold text-white">
+            <div className="text-sm font-semibold text-zinc-100">
               {calc ? formatIdrPrice(calc.bepPrice) : '-'}
             </div>
-            <div className="text-[11px] text-amber-300">Rp 0 (Impas)</div>
+            <div className="text-[11px] text-zinc-500">Rp 0</div>
           </div>
         </div>
 
-        {/* Target Profit (+1.5%) */}
-        <div className="rounded-lg bg-emerald-500/10 border border-emerald-500/30 px-3 py-2 flex items-center justify-between gap-2">
+        <div className="rounded-lg bg-[#0C1017] border border-emerald-500/20 px-3 py-2 flex items-center justify-between gap-2">
           <div>
-            <div className="text-xs font-semibold text-emerald-300">
+            <div className="text-xs font-medium text-emerald-400">
               Target Profit (+1,5%)
             </div>
-            <div className="text-[11px] text-slate-400">
-              Estimasi cuan bersih setelah fee
-            </div>
+            <div className="text-[10px] text-zinc-500">Cuan bersih setelah fee</div>
           </div>
           <div className="text-right font-mono num-tabular">
-            <div className="text-sm font-bold text-white">
+            <div className="text-sm font-semibold text-zinc-100">
               {calc ? formatIdrPrice(calc.tpPrice) : '-'}
             </div>
             <div className="text-[11px] font-semibold text-emerald-400">
@@ -243,18 +219,15 @@ export const ScalpingCalculator: React.FC<ScalpingCalculatorProps> = ({
           </div>
         </div>
 
-        {/* Batas Cut Loss (-1.0%) */}
-        <div className="rounded-lg bg-rose-500/10 border border-rose-500/30 px-3 py-2 flex items-center justify-between gap-2">
+        <div className="rounded-lg bg-[#0C1017] border border-rose-500/20 px-3 py-2 flex items-center justify-between gap-2">
           <div>
-            <div className="text-xs font-semibold text-rose-300">
+            <div className="text-xs font-medium text-rose-400">
               Batas Cut Loss (-1,0%)
             </div>
-            <div className="text-[11px] text-slate-400">
-              Batas aman rugi bersih termasuk fee
-            </div>
+            <div className="text-[10px] text-zinc-500">Rugi maksimal termasuk fee</div>
           </div>
           <div className="text-right font-mono num-tabular">
-            <div className="text-sm font-bold text-white">
+            <div className="text-sm font-semibold text-zinc-100">
               {calc ? formatIdrPrice(calc.slPrice) : '-'}
             </div>
             <div className="text-[11px] font-semibold text-rose-400">
@@ -267,6 +240,6 @@ export const ScalpingCalculator: React.FC<ScalpingCalculatorProps> = ({
           </div>
         </div>
       </div>
-    </section>
+    </div>
   );
 };

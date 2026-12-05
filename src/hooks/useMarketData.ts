@@ -2,15 +2,15 @@
  * Custom hook untuk polling real-time ke Backend Rust Vercel (`/api/market` dan `/api/screener`).
  *
  * Fitur ketahanan error & efisiensi:
- * - Interval polling 2 detik pada `/api/market` (sinkron dengan CDN `s-maxage=1, stale-while-revalidate=1`)
- * - Menyimpan cache data terakhir (di memori & sessionStorage) sehingga bila API Indodax lambat
- *   atau gagal merespons, UI tetap menampilkan data terakhir dengan status `"Menyambungkan ulang..."`
- *   tanpa layar kosong maupun crash.
- * - Timeout otomatis (9 detik) + `AbortController` agar request macet/lama segera dibatalkan.
+ * - Interval polling 2 detik pada `/api/market` & 5 detik pada `/api/screener` (seluruh koin IDR + Saran Buy Harian)
+ * - Menyimpan cache data terakhir di memori & `sessionStorage` sehingga bila API Indodax lambat
+ *   atau gagal, layar tetap menampilkan data terakhir dengan status `"Menyambungkan ulang..."` tanpa crash.
+ * - Timeout otomatis (9 detik) + `AbortController` agar request lama segera dibatalkan.
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
+  DailyBuyPick,
   MarketResponse,
   ScreenerCoin,
   ScreenerResponse,
@@ -22,6 +22,8 @@ export type ConnectionState = 'connecting' | 'live' | 'reconnecting' | 'error';
 interface UseMarketDataResult {
   market: MarketResponse | null;
   screener: ScreenerCoin[];
+  dailyPicks: DailyBuyPick[];
+  totalCoins: number;
   connectionState: ConnectionState;
   errorMessage: string | null;
   isLoadingMarket: boolean;
@@ -31,11 +33,11 @@ interface UseMarketDataResult {
 
 const MARKET_POLL_INTERVAL_MS = 2000;
 const RETRY_POLL_INTERVAL_MS = 2500;
-const SCREENER_POLL_INTERVAL_MS = 4000;
+const SCREENER_POLL_INTERVAL_MS = 5000;
 const FETCH_TIMEOUT_MS = 9000;
 
 const MARKET_CACHE_PREFIX = 'indodax_last_market_';
-const SCREENER_CACHE_KEY = 'indodax_last_screener';
+const SCREENER_CACHE_KEY = 'indodax_last_screener_v2';
 
 function readCachedMarket(key: string): MarketResponse | null {
   try {
@@ -54,22 +56,25 @@ function writeCachedMarket(key: string, data: MarketResponse): void {
   }
 }
 
-function readCachedScreener(): ScreenerCoin[] {
+function readCachedScreener(): { coins: ScreenerCoin[]; dailyPicks: DailyBuyPick[] } {
   try {
     const raw = window.sessionStorage.getItem(SCREENER_CACHE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as ScreenerCoin[]) : [];
+    if (!raw) return { coins: [], dailyPicks: [] };
+    const parsed = JSON.parse(raw) as Partial<ScreenerResponse>;
+    return {
+      coins: Array.isArray(parsed.coins) ? parsed.coins : [],
+      dailyPicks: Array.isArray(parsed.dailyPicks) ? parsed.dailyPicks : [],
+    };
   } catch {
-    return [];
+    return { coins: [], dailyPicks: [] };
   }
 }
 
-function writeCachedScreener(coins: ScreenerCoin[]): void {
+function writeCachedScreener(data: ScreenerResponse): void {
   try {
-    window.sessionStorage.setItem(SCREENER_CACHE_KEY, JSON.stringify(coins));
+    window.sessionStorage.setItem(SCREENER_CACHE_KEY, JSON.stringify(data));
   } catch {
-    // Abaikan jika sessionStorage tidak tersedia
+    // Abaikan jika sessionStorage penuh (400+ koin cukup kecil ~60KB, tapi tetap aman di try/catch)
   }
 }
 
@@ -80,18 +85,22 @@ export function useMarketData(
   const initialKey = `${pair}:${timeframe}`;
   const memoryCacheRef = useRef<Map<string, MarketResponse>>(new Map());
   const latestMarketRef = useRef<MarketResponse | null>(readCachedMarket(initialKey));
+  const initialScreener = useRef(readCachedScreener()).current;
 
   const [market, setMarket] = useState<MarketResponse | null>(
     () => latestMarketRef.current
   );
-  const [screener, setScreener] = useState<ScreenerCoin[]>(readCachedScreener);
+  const [screener, setScreener] = useState<ScreenerCoin[]>(initialScreener.coins);
+  const [dailyPicks, setDailyPicks] = useState<DailyBuyPick[]>(
+    initialScreener.dailyPicks
+  );
   const [connectionState, setConnectionState] = useState<ConnectionState>('connecting');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isLoadingMarket, setIsLoadingMarket] = useState<boolean>(
     () => latestMarketRef.current === null
   );
   const [isLoadingScreener, setIsLoadingScreener] = useState<boolean>(
-    () => readCachedScreener().length === 0
+    () => initialScreener.coins.length === 0
   );
   const [manualTrigger, setManualTrigger] = useState<number>(0);
 
@@ -110,7 +119,6 @@ export function useMarketData(
     let timerId: number | undefined;
     let controller = new AbortController();
 
-    // Tampilkan instan dari cache jika tersedia agar perpindahan koin mulus & tidak kosong
     const cachedForKey =
       memoryCacheRef.current.get(requestKey) ?? readCachedMarket(requestKey);
     if (cachedForKey) {
@@ -141,7 +149,7 @@ export function useMarketData(
             const errJson = (await res.json()) as { error?: string; detail?: string };
             detail = errJson.detail || errJson.error || detail;
           } catch {
-            // Abaikan jika body bukan JSON
+            // Abaikan body non-JSON
           }
           throw new Error(detail);
         }
@@ -170,7 +178,6 @@ export function useMarketData(
             ? err.message
             : 'Koneksi ke Rust Engine terganggu';
 
-        // Jika sudah ada data terakhir tersimpan -> tetap tampilkan data dengan badge halus "Menyambungkan ulang..."
         if (latestMarketRef.current !== null) {
           setConnectionState('reconnecting');
         } else {
@@ -198,7 +205,7 @@ export function useMarketData(
     };
   }, [pair, timeframe, manualTrigger]);
 
-  // 2. Polling endpoint `/api/screener` setiap 4 detik untuk tabel 12 koin likuid
+  // 2. Polling endpoint `/api/screener` setiap 5 detik untuk seluruh koin IDR + Saran Buy Harian
   useEffect(() => {
     let isCancelled = false;
     let timerId: number | undefined;
@@ -216,12 +223,14 @@ export function useMarketData(
         }
         const data = (await res.json()) as ScreenerResponse;
         if (!isCancelled && Array.isArray(data.coins) && data.coins.length > 0) {
-          writeCachedScreener(data.coins);
+          writeCachedScreener(data);
           setScreener(data.coins);
+          if (Array.isArray(data.dailyPicks)) {
+            setDailyPicks(data.dailyPicks);
+          }
           setIsLoadingScreener(false);
         }
       } catch {
-        // Pertahankan daftar screener terakhir yang sudah tersimpan tanpa mengosongkan tabel
         if (!isCancelled) {
           setIsLoadingScreener(false);
         }
@@ -247,6 +256,8 @@ export function useMarketData(
   return {
     market,
     screener,
+    dailyPicks,
+    totalCoins: screener.length,
     connectionState,
     errorMessage,
     isLoadingMarket,

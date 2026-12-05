@@ -1,21 +1,24 @@
 /**
- * Komponen utama (Root Layout) — Single-Screen Dark Mode Crypto Scalping Dashboard.
+ * Root Layout — IndodaxPulse Modern Crypto Terminal.
  *
- * Struktur tata letak responsif (Desktop & Mobile):
- * - Header: Pilihan koin IDR (default SOL/IDR), harga live, tombol "Panduan Pemula", status Rust Engine
- * - Panel Kiri (~65% / 8 kolom):
- *     1. Kartu "Kesimpulan Sinyal Otomatis" (SignalSummary)
- *     2. Grafik Candlestick TradingView + EMA 9/21 (PriceChart)
- *     3. Panel RSI Pintar (RsiPanel)
- * - Panel Kanan (~35% / 4 kolom):
- *     1. Orderbook Translator
- *     2. Simulator Scalping / Paper Trading Mode (localStorage)
- *     3. Kalkulator Scalping Indodax
- * - Panel Bawah (100%): Tabel Radar Koin Aktif (12 koin likuid Indodax)
+ * Struktur nyaman, bersih, dan tidak penuh sesak:
+ * 1. Top Header dengan Search Bar 400+ Koin Indodax + Tombol Panduan + Status Live
+ * 2. Bagian Pertama Halaman Awal: Kartu "Koin Favorit Anda" (masing-masing tampil grafik mini)
+ * 3. Navigasi 3 Tab Bersih:
+ *    - `Chart & Analisis`: Studio Grafik Candlestick TradingView + Entry/TP/SL + RSI + Orderbook + Kalkulator/Paper Trading
+ *    - `Saran Buy Hari Ini`: Rekomendasi real-time Rust lengkap dengan grafik mini & TP/SL
+ *    - `Semua Koin Indodax`: Seluruh 400+ pasar IDR dengan pencarian, filter, bintang favorit, & grafik mini di setiap koin
  */
 
-import React, { useState } from 'react';
-import { AlertTriangle, Wifi } from 'lucide-react';
+import React, { useMemo, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  BarChart3,
+  Globe2,
+  Target,
+  Wifi,
+} from 'lucide-react';
+import { DailyBuyPicks } from './components/analysis/DailyBuyPicks';
 import { OrderbookTranslator } from './components/analysis/OrderbookTranslator';
 import { SignalSummary } from './components/analysis/SignalSummary';
 import { PriceChart } from './components/chart/PriceChart';
@@ -23,20 +26,32 @@ import { RsiPanel } from './components/chart/RsiPanel';
 import { BeginnerGuideModal } from './components/layout/BeginnerGuideModal';
 import { Header } from './components/layout/Header';
 import { CoinRadar } from './components/screener/CoinRadar';
+import { FavoritesBar } from './components/screener/FavoritesBar';
 import { PaperTradingSimulator } from './components/tools/PaperTradingSimulator';
 import { ScalpingCalculator } from './components/tools/ScalpingCalculator';
+import { useFavorites } from './hooks/useFavorites';
 import { useMarketData } from './hooks/useMarketData';
 import { SUPPORTED_COINS, type TimeframeOption } from './types/market';
 
+type MainView = 'studio' | 'picks' | 'markets';
+type ExecutionTab = 'calculator' | 'paper';
+
 export const App: React.FC = () => {
-  // Default koin: SOL/IDR pada timeframe 1 menit
   const [selectedPair, setSelectedPair] = useState<string>('solidr');
   const [timeframe, setTimeframe] = useState<TimeframeOption>('1');
+  const [mainView, setMainView] = useState<MainView>('studio');
+  const [execTab, setExecTab] = useState<ExecutionTab>('calculator');
   const [isGuideOpen, setIsGuideOpen] = useState<boolean>(false);
+  const [hasOpenPaperPosition, setHasOpenPaperPosition] = useState<boolean>(false);
+
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const { favorites, toggleFavorite, isFavorite } = useFavorites();
 
   const {
     market,
     screener,
+    dailyPicks,
+    totalCoins,
     connectionState,
     errorMessage,
     isLoadingMarket,
@@ -44,136 +59,304 @@ export const App: React.FC = () => {
     refetchNow,
   } = useMarketData(selectedPair, timeframe);
 
-  const activeCoin =
-    SUPPORTED_COINS.find((c) => c.pair === selectedPair) ?? SUPPORTED_COINS[1];
+  const activeCoin = useMemo(() => {
+    const fromScreener = screener.find((c) => c.pair === selectedPair);
+    if (fromScreener) return fromScreener;
+    const fromFallback = SUPPORTED_COINS.find((c) => c.pair === selectedPair);
+    if (fromFallback) return fromFallback;
+    const base = selectedPair.replace(/idr$/i, '').toUpperCase();
+    return { pair: selectedPair, symbol: `${base}/IDR`, baseAsset: base, name: base };
+  }, [screener, selectedPair]);
 
   const handleSelectCoin = (pair: string) => {
     setSelectedPair(pair);
+    setMainView('studio');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleFocusSearch = () => {
+    searchInputRef.current?.focus();
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   return (
-    <div className="min-h-screen bg-[#0B0E14] text-slate-100 flex flex-col overflow-x-clip">
-      {/* Header Real-Time + Tombol Panduan Pemula */}
+    <div
+      className="min-h-screen bg-[#0B0E14] text-zinc-100 flex flex-col overflow-x-clip"
+      style={{
+        backgroundImage:
+          'radial-gradient(ellipse 75% 32% at 50% -8%, rgba(16, 185, 129, 0.08), transparent)',
+      }}
+    >
+      {/* 1. Top Navigation Bar + Search 400+ Koin */}
       <Header
         selectedPair={selectedPair}
         onSelectPair={handleSelectCoin}
-        market={market}
+        screener={screener}
+        updatedAt={market?.updatedAt ?? null}
+        isFavorite={isFavorite}
+        onToggleFavorite={toggleFavorite}
         connectionState={connectionState}
         errorMessage={errorMessage}
         onRefresh={refetchNow}
         onOpenGuide={() => setIsGuideOpen(true)}
+        searchInputRef={searchInputRef}
       />
 
-      {/* Konten Utama Single-Screen (Responsif Desktop & HP) */}
-      <main className="flex-1 max-w-[1600px] w-full mx-auto px-3 sm:px-5 py-3.5 sm:py-4 space-y-4">
-        {/* Peringatan halus saat reconnecting (data terakhir tetap ditampilkan agar tidak kosong/crash) */}
+      {/* Konten Utama dengan Ruang Napas Nyaman */}
+      <main className="flex-1 max-w-[1480px] w-full mx-auto px-4 sm:px-6 py-5 sm:py-6 space-y-6">
+        {/* Status Halus Reconnecting (Data Terakhir Tetap Tampil) */}
         {connectionState === 'reconnecting' && errorMessage && (
-          <div className="rounded-xl border border-amber-500/35 bg-amber-950/25 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-200">
+          <div className="rounded-2xl border border-amber-500/25 bg-[#151820] px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-200">
             <div className="flex items-center gap-2">
               <Wifi className="w-4 h-4 text-amber-400 shrink-0 animate-pulse" />
               <span>
-                <strong>Menyambungkan ulang...</strong> API Indodax sedang lambat (
-                {errorMessage}). Menampilkan data terakhir yang tersimpan.
+                <strong>Menyambungkan ulang...</strong> ({errorMessage}). Menampilkan data
+                terakhir yang tersimpan.
               </span>
             </div>
             <button
               type="button"
               onClick={refetchNow}
-              className="px-2.5 py-1 rounded-md bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-100 font-semibold"
+              className="px-3 py-1 rounded-full bg-white/[0.06] hover:bg-white/[0.12] text-amber-200 font-semibold"
             >
               Muat Ulang
             </button>
           </div>
         )}
 
-        {/* Banner Error hanya jika belum ada data tersimpan sama sekali */}
         {connectionState === 'error' && errorMessage && (
-          <div className="rounded-xl border border-rose-500/40 bg-rose-950/35 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs text-rose-200">
+          <div className="rounded-2xl border border-rose-500/30 bg-[#1A1318] px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs text-rose-200">
             <div className="flex items-center gap-2">
               <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
               <span>
-                <strong>Gagal terhubung ke Backend Rust:</strong> {errorMessage}. Pastikan Anda
-                menjalankan proyek dengan{' '}
-                <code className="px-1 py-0.5 rounded bg-black/40">vercel dev</code> (lokal) atau
-                sudah di-deploy ke Vercel.
+                <strong>Gagal terhubung ke Backend Rust:</strong> {errorMessage}.
               </span>
             </div>
             <button
               type="button"
               onClick={refetchNow}
-              className="px-3 py-1 rounded-md bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-100 font-semibold"
+              className="px-3 py-1 rounded-full bg-rose-500/20 hover:bg-rose-500/30 text-rose-100 font-semibold"
             >
               Coba Lagi
             </button>
           </div>
         )}
 
-        {/* Grid Utama: Kiri 65% (8 kolom) + Kanan 35% (4 kolom) — otomatis bertumpuk rapi di HP */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-          {/* PANEL KIRI (~65%): Kesimpulan Sinyal + Grafik Candlestick + Panel RSI Pintar */}
-          <div className="lg:col-span-8 flex flex-col gap-4">
-            <SignalSummary market={market} />
+        {/* 2. Koin Favorit Anda — Tampil Pertama di Halaman Awal dengan Grafik Mini */}
+        <FavoritesBar
+          favorites={favorites}
+          screener={screener}
+          selectedPair={selectedPair}
+          onSelectPair={handleSelectCoin}
+          onToggleFavorite={toggleFavorite}
+          onAddFavoriteClick={handleFocusSearch}
+        />
 
-            <PriceChart
-              pair={selectedPair}
-              symbol={market?.symbol ?? activeCoin.symbol}
-              timeframe={timeframe}
-              onChangeTimeframe={setTimeframe}
-              candles={market?.candles ?? []}
-              ema9={market?.ema9 ?? []}
-              ema21={market?.ema21 ?? []}
-              lastPrice={market?.lastPrice ?? 0}
-              isLoading={isLoadingMarket}
-            />
+        {/* 3. Navigasi 3 Tab Utama agar Nyaman, Fokus, & Tidak Penuh Sesak */}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.06] pb-3">
+          <div className="inline-flex flex-wrap items-center gap-1.5 bg-[#12161F] p-1 rounded-2xl border border-white/[0.06]">
+            <button
+              type="button"
+              onClick={() => setMainView('studio')}
+              className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all ${
+                mainView === 'studio'
+                  ? 'bg-white text-zinc-950 shadow-sm'
+                  : 'text-zinc-400 hover:text-white'
+              }`}
+            >
+              <BarChart3 className="w-4 h-4" />
+              <span>Chart &amp; Analisis</span>
+              <span
+                className={`text-[11px] font-mono px-1.5 py-0.5 rounded-md ${
+                  mainView === 'studio'
+                    ? 'bg-zinc-900/10 text-zinc-900'
+                    : 'bg-white/[0.06] text-zinc-300'
+                }`}
+              >
+                {activeCoin.baseAsset}
+              </span>
+            </button>
 
-            <RsiPanel rsi={market?.rsi ?? null} />
-          </div>
+            <button
+              type="button"
+              onClick={() => setMainView('picks')}
+              className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all ${
+                mainView === 'picks'
+                  ? 'bg-white text-zinc-950 shadow-sm'
+                  : 'text-zinc-400 hover:text-white'
+              }`}
+            >
+              <Target className="w-4 h-4" />
+              <span>Saran Buy Hari Ini</span>
+              {dailyPicks.length > 0 && (
+                <span
+                  className={`text-[11px] font-mono px-1.5 py-0.5 rounded-md ${
+                    mainView === 'picks'
+                      ? 'bg-emerald-600 text-white'
+                      : 'bg-emerald-500/15 text-emerald-400'
+                  }`}
+                >
+                  {dailyPicks.length}
+                </span>
+              )}
+            </button>
 
-          {/* PANEL KANAN (~35%): Orderbook Translator + Simulator Paper Trading + Kalkulator */}
-          <div className="lg:col-span-4 flex flex-col gap-4">
-            <OrderbookTranslator
-              orderbook={market?.orderbook ?? null}
-              activity={market?.activity ?? null}
-              baseAsset={activeCoin.baseAsset}
-            />
-
-            <PaperTradingSimulator
-              activePair={selectedPair}
-              activeSymbol={market?.symbol ?? activeCoin.symbol}
-              activeBaseAsset={activeCoin.baseAsset}
-              livePrice={market?.lastPrice ?? 0}
-              screener={screener}
-              onSelectPair={handleSelectCoin}
-            />
-
-            <ScalpingCalculator
-              livePrice={market?.lastPrice ?? 0}
-              baseAsset={activeCoin.baseAsset}
-            />
+            <button
+              type="button"
+              onClick={() => setMainView('markets')}
+              className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all ${
+                mainView === 'markets'
+                  ? 'bg-white text-zinc-950 shadow-sm'
+                  : 'text-zinc-400 hover:text-white'
+              }`}
+            >
+              <Globe2 className="w-4 h-4" />
+              <span>Semua Koin Indodax</span>
+              {totalCoins > 0 && (
+                <span
+                  className={`text-[11px] font-mono px-1.5 py-0.5 rounded-md ${
+                    mainView === 'markets'
+                      ? 'bg-zinc-900/10 text-zinc-900'
+                      : 'bg-white/[0.06] text-zinc-300'
+                  }`}
+                >
+                  {totalCoins}
+                </span>
+              )}
+            </button>
           </div>
         </div>
 
-        {/* PANEL BAWAH: Radar Koin Aktif (12 Koin IDR Likuid Indodax) */}
-        <CoinRadar
-          coins={screener}
-          selectedPair={selectedPair}
-          onSelectPair={handleSelectCoin}
-          isLoading={isLoadingScreener}
-        />
+        {/* 4. Konten Tab Aktif */}
+        {mainView === 'studio' && (
+          <div className="space-y-5">
+            {/* Hero Koin Aktif + Sinyal + Rencana TP/SL */}
+            <SignalSummary
+              market={market}
+              coinName={activeCoin.name}
+              baseAsset={activeCoin.baseAsset}
+              isFavorite={isFavorite(selectedPair)}
+              onToggleFavorite={() => toggleFavorite(selectedPair)}
+            />
+
+            {/* Grid 2 Kolom Lapang */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+              {/* Kiri (8 kol): Grafik Candlestick + RSI */}
+              <div className="lg:col-span-8 flex flex-col gap-5">
+                <PriceChart
+                  pair={selectedPair}
+                  symbol={market?.symbol ?? activeCoin.symbol}
+                  timeframe={timeframe}
+                  onChangeTimeframe={setTimeframe}
+                  candles={market?.candles ?? []}
+                  ema9={market?.ema9 ?? []}
+                  ema21={market?.ema21 ?? []}
+                  lastPrice={market?.lastPrice ?? 0}
+                  isLoading={isLoadingMarket}
+                />
+
+                <RsiPanel rsi={market?.rsi ?? null} />
+              </div>
+
+              {/* Kanan (4 kol): Orderbook + Tab Dock (Kalkulator | Paper Trading) */}
+              <div className="lg:col-span-4 flex flex-col gap-5">
+                <OrderbookTranslator
+                  orderbook={market?.orderbook ?? null}
+                  activity={market?.activity ?? null}
+                  baseAsset={activeCoin.baseAsset}
+                />
+
+                <section className="rounded-2xl border border-white/[0.06] bg-[#12161F] overflow-hidden">
+                  <div className="grid grid-cols-2 p-1.5 gap-1 border-b border-white/[0.06] bg-[#0E121A]">
+                    <button
+                      type="button"
+                      onClick={() => setExecTab('calculator')}
+                      className={`py-2 px-3 rounded-xl text-xs font-semibold transition-colors ${
+                        execTab === 'calculator'
+                          ? 'bg-white text-zinc-950'
+                          : 'text-zinc-400 hover:text-white'
+                      }`}
+                    >
+                      Kalkulator Scalping
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setExecTab('paper')}
+                      className={`py-2 px-3 rounded-xl text-xs font-semibold transition-colors inline-flex items-center justify-center gap-1.5 ${
+                        execTab === 'paper'
+                          ? 'bg-white text-zinc-950'
+                          : 'text-zinc-400 hover:text-white'
+                      }`}
+                    >
+                      <span>Paper Trading</span>
+                      {hasOpenPaperPosition && (
+                        <span
+                          className="w-2 h-2 rounded-full bg-emerald-500"
+                          title="Ada posisi simulasi yang sedang berjalan"
+                        />
+                      )}
+                    </button>
+                  </div>
+
+                  <div className={execTab === 'calculator' ? 'block' : 'hidden'}>
+                    <ScalpingCalculator
+                      livePrice={market?.lastPrice ?? 0}
+                      baseAsset={activeCoin.baseAsset}
+                      embedded
+                    />
+                  </div>
+
+                  <div className={execTab === 'paper' ? 'block' : 'hidden'}>
+                    <PaperTradingSimulator
+                      activePair={selectedPair}
+                      activeSymbol={market?.symbol ?? activeCoin.symbol}
+                      activeBaseAsset={activeCoin.baseAsset}
+                      livePrice={market?.lastPrice ?? 0}
+                      screener={screener}
+                      onSelectPair={handleSelectCoin}
+                      onHasOpenPositionChange={setHasOpenPaperPosition}
+                      embedded
+                    />
+                  </div>
+                </section>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {mainView === 'picks' && (
+          <DailyBuyPicks
+            picks={dailyPicks}
+            selectedPair={selectedPair}
+            isFavorite={isFavorite}
+            onSelectPair={handleSelectCoin}
+            onToggleFavorite={toggleFavorite}
+            isLoading={isLoadingScreener}
+          />
+        )}
+
+        {mainView === 'markets' && (
+          <CoinRadar
+            coins={screener}
+            selectedPair={selectedPair}
+            favorites={favorites}
+            isFavorite={isFavorite}
+            onSelectPair={handleSelectCoin}
+            onToggleFavorite={toggleFavorite}
+            isLoading={isLoadingScreener}
+          />
+        )}
       </main>
 
-      {/* Modal Panduan Cepat Pemula 1-2-3 */}
+      {/* Modal Panduan Cepat Pemula */}
       <BeginnerGuideModal
         isOpen={isGuideOpen}
         onClose={() => setIsGuideOpen(false)}
       />
 
-      {/* Footer Ringkas Disclaimer Edukasi */}
-      <footer className="border-t border-[#232C3F]/70 py-3 px-4 text-center text-[11px] text-slate-500">
-        Data pasar bersumber langsung dari API publik Indodax melalui Rust Serverless Engine (tanpa
-        data dummy). Dashboard ini adalah alat bantu analisis teknikal — keputusan transaksi
-        sepenuhnya tanggung jawab trader.
+      <footer className="border-t border-white/[0.05] py-4 px-4 text-center text-xs text-zinc-500">
+        IndodaxPulse · Data pasar live dari API publik Indodax via Rust Serverless Engine · Alat
+        bantu analisis teknikal, bukan saran finansial mutlak.
       </footer>
     </div>
   );

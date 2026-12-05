@@ -5,16 +5,8 @@ export default {
   theme: {
     extend: {
       fontFamily: {
-        sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
+        sans: ['Plus Jakarta Sans', 'system-ui', '-apple-system', 'sans-serif'],
         mono: ['JetBrains Mono', 'ui-monospace', 'SFMono-Regular', 'monospace'],
-      },
-      colors: {
-        terminal: {
-          bg: '#0B0E14',
-          panel: '#121722',
-          elevated: '#181F2E',
-          border: '#232C3F',
-        },
       },
     },
   },

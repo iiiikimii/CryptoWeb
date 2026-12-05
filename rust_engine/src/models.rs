@@ -6,23 +6,18 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
 
-/// Metadata statis untuk daftar koin IDR paling likuid di Indodax.
-/// Untuk menambah koin baru, cukup tambahkan entri baru pada array `LIQUID_IDR_COINS`.
+/// Metadata statis untuk koin populer utama (fallback label & referensi).
+/// Seluruh koin `*_idr` Indodax kini juga dimuat otomatis secara dinamis di `/api/screener`.
 #[derive(Debug, Clone, Copy)]
 pub struct CoinMeta {
-    /// Kode pair huruf kecil tanpa pemisah (digunakan di depth, trades, prices_24h), misal: "solidr"
     pub pair: &'static str,
-    /// Kunci ticker pada endpoint /api/summaries, misal: "sol_idr"
     pub ticker_key: &'static str,
-    /// Label tampilan untuk pengguna, misal: "SOL/IDR"
     pub symbol: &'static str,
-    /// Kode aset dasar, misal: "SOL"
     pub base_asset: &'static str,
-    /// Nama fallback jika API summaries tidak menyertakan nama
     pub fallback_name: &'static str,
 }
 
-/// 12 koin IDR paling likuid di Indodax untuk fitur Radar Koin Aktif & Dropdown Header.
+/// 12 koin IDR populer sebagai referensi default.
 pub const LIQUID_IDR_COINS: &[CoinMeta] = &[
     CoinMeta { pair: "btcidr", ticker_key: "btc_idr", symbol: "BTC/IDR", base_asset: "BTC", fallback_name: "Bitcoin" },
     CoinMeta { pair: "solidr", ticker_key: "sol_idr", symbol: "SOL/IDR", base_asset: "SOL", fallback_name: "Solana" },
@@ -39,7 +34,6 @@ pub const LIQUID_IDR_COINS: &[CoinMeta] = &[
 ];
 
 /// Helper fleksibel untuk mengubah `serde_json::Value` (angka maupun string angka) ke `f64`.
-/// Penting karena API Indodax sering mengirim angka sebagai string (contoh: `"0.051327"` atau `"1074477"`).
 pub fn parse_value_to_f64(value: &Value) -> f64 {
     match value {
         Value::Number(n) => n.as_f64().unwrap_or(0.0),
@@ -57,7 +51,6 @@ pub fn parse_value_to_i64(value: &Value) -> i64 {
     }
 }
 
-/// Custom deserializer serde agar field numerik Indodax yang kadang berupa angka dan kadang string tetap aman dibaca.
 fn deserialize_f64_from_any<'de, D>(deserializer: D) -> Result<f64, D::Error>
 where
     D: Deserializer<'de>,
@@ -66,7 +59,6 @@ where
     Ok(parse_value_to_f64(&val))
 }
 
-/// Custom deserializer serde untuk timestamp/integer yang kadang dikirim sebagai string.
 fn deserialize_i64_from_any<'de, D>(deserializer: D) -> Result<i64, D::Error>
 where
     D: Deserializer<'de>,
@@ -79,8 +71,6 @@ where
 // 1. DTO MENTAH DARI API PUBLIK INDODAX
 // ============================================================================
 
-/// Satu baris candle dari `https://indodax.com/tradingview/history_v2`.
-/// Indodax mengembalikan key berformat PascalCase (`Time`, `Open`, `High`, `Low`, `Close`, `Volume`).
 #[derive(Debug, Deserialize)]
 pub struct IndodaxOhlcvRow {
     #[serde(rename = "Time", deserialize_with = "deserialize_i64_from_any")]
@@ -97,8 +87,6 @@ pub struct IndodaxOhlcvRow {
     pub volume: f64,
 }
 
-/// Data orderbook mentah dari `https://indodax.com/api/depth/{pair}`.
-/// Setiap elemen adalah pasangan `[harga, volume_koin]`.
 #[derive(Debug, Deserialize, Default)]
 pub struct IndodaxDepthRaw {
     #[serde(default)]
@@ -107,7 +95,6 @@ pub struct IndodaxDepthRaw {
     pub sell: Vec<Vec<Value>>,
 }
 
-/// Satu riwayat transaksi dari `https://indodax.com/api/trades/{pair}`.
 #[allow(dead_code)]
 #[derive(Debug, Deserialize)]
 pub struct IndodaxTradeRaw {
@@ -123,18 +110,22 @@ pub struct IndodaxTradeRaw {
     pub date: i64,
 }
 
-/// Ringkasan seluruh pasar dari `https://indodax.com/api/summaries`.
 #[derive(Debug, Deserialize, Default)]
 pub struct IndodaxSummariesRaw {
     #[serde(default)]
     pub tickers: HashMap<String, IndodaxTickerRaw>,
     #[serde(default)]
     pub prices_24h: HashMap<String, Value>,
+    #[serde(default)]
+    pub prices_7d: HashMap<String, Value>,
 }
 
-/// Data ticker per pasangan koin di dalam `IndodaxSummariesRaw`.
 #[derive(Debug, Deserialize, Default)]
 pub struct IndodaxTickerRaw {
+    #[serde(default, deserialize_with = "deserialize_f64_from_any")]
+    pub buy: f64,
+    #[serde(default, deserialize_with = "deserialize_f64_from_any")]
+    pub sell: f64,
     #[serde(default, deserialize_with = "deserialize_f64_from_any")]
     pub last: f64,
     #[serde(default, deserialize_with = "deserialize_f64_from_any")]
@@ -151,7 +142,6 @@ pub struct IndodaxTickerRaw {
 // 2. DTO RESPONS RINGKAS UNTUK FRONTEND REACT
 // ============================================================================
 
-/// Satu titik candlestick untuk TradingView Lightweight Charts.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CandlePoint {
@@ -163,7 +153,6 @@ pub struct CandlePoint {
     pub volume: f64,
 }
 
-/// Satu titik garis indikator (EMA 9, EMA 21, atau seri RSI).
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct IndicatorPoint {
@@ -171,21 +160,15 @@ pub struct IndicatorPoint {
     pub value: f64,
 }
 
-/// Hasil olahan indikator RSI(14) metode Wilder's Smoothing.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RsiSnapshot {
-    /// Nilai RSI terakhir (None jika jumlah candle belum mencukupi periode 14)
     pub value: Option<f64>,
-    /// Label sinyal ramah pemula dalam Bahasa Indonesia
     pub signal: String,
-    /// Kategori zona untuk pewarnaan UI: "oversold" | "overbought" | "neutral"
     pub zone: String,
-    /// Riwayat nilai RSI untuk referensi/plotting
     pub series: Vec<IndicatorPoint>,
 }
 
-/// Representasi "Tembok Paus" (Whale Wall) terkuat di Orderbook (Support atau Resistance).
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PriceWall {
@@ -194,7 +177,6 @@ pub struct PriceWall {
     pub value_idr: f64,
 }
 
-/// Ringkasan analisis Orderbook dari 25 antrean teratas.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OrderbookAnalysis {
@@ -207,17 +189,29 @@ pub struct OrderbookAnalysis {
     pub depth_levels_used: usize,
 }
 
-/// Kecepatan transaksi pasar dalam 1 menit terakhir.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MarketActivity {
     pub trades_last_1m: usize,
     pub buy_trades_1m: usize,
     pub sell_trades_1m: usize,
-    /// "Sepi" | "Normal" | "Ramai (Cocok Scalping)"
     pub status: String,
-    /// "quiet" | "normal" | "busy"
     pub level: String,
+}
+
+/// Rencana trading real-time (Entry, Take Profit, Stop Loss, Risk/Reward)
+/// yang dihitung otomatis oleh Rust berdasarkan volatilitas candle & tembok orderbook.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TradePlan {
+    pub entry_price: f64,
+    pub take_profit_price: f64,
+    pub take_profit_pct: f64,
+    pub net_profit_pct: f64,
+    pub stop_loss_price: f64,
+    pub stop_loss_pct: f64,
+    pub risk_reward: f64,
+    pub basis: String,
 }
 
 /// Respons lengkap endpoint `GET /api/market?pair=solidr&tf=1`.
@@ -238,10 +232,11 @@ pub struct MarketResponse {
     pub rsi: RsiSnapshot,
     pub orderbook: OrderbookAnalysis,
     pub activity: MarketActivity,
+    pub trade_plan: TradePlan,
     pub updated_at: i64,
 }
 
-/// Data ringkas satu koin untuk tabel Radar Koin Aktif (`GET /api/screener`).
+/// Data satu koin IDR untuk daftar seluruh pasar Indodax (`GET /api/screener`).
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ScreenerCoin {
@@ -254,12 +249,41 @@ pub struct ScreenerCoin {
     pub volume_24h_idr: f64,
     pub high_24h: f64,
     pub low_24h: f64,
+    pub spread_pct: f64,
+    /// Kurva mini grafik (7 titik) berbasis harga riil Indodax (7h, 24j, low, high, last)
+    pub sparkline: Vec<f64>,
 }
 
-/// Respons lengkap endpoint `GET /api/screener`.
+/// Rekomendasi koin "Saran Buy Hari Ini" real-time lengkap dengan target TP & SL.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DailyBuyPick {
+    pub pair: String,
+    pub symbol: String,
+    pub base_asset: String,
+    pub name: String,
+    pub last_price: f64,
+    pub change_24h_percent: f64,
+    pub volume_24h_idr: f64,
+    pub score: u8,
+    pub setup_label: String,
+    pub entry_price: f64,
+    pub take_profit_price: f64,
+    pub take_profit_pct: f64,
+    pub net_profit_pct: f64,
+    pub stop_loss_price: f64,
+    pub stop_loss_pct: f64,
+    pub risk_reward: f64,
+    pub reason: String,
+    pub sparkline: Vec<f64>,
+}
+
+/// Respons lengkap endpoint `GET /api/screener` (semua koin IDR Indodax + saran buy harian).
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ScreenerResponse {
     pub coins: Vec<ScreenerCoin>,
+    pub daily_picks: Vec<DailyBuyPick>,
+    pub total_coins: usize,
     pub updated_at: i64,
 }

@@ -11,13 +11,23 @@ pub mod orderbook;
 use crate::indicators::{calculate_ema, calculate_rsi_wilder};
 use crate::indodax_client::{ClientError, IndodaxClient};
 use crate::models::{
-    parse_value_to_f64, MarketResponse, ScreenerCoin, ScreenerResponse, LIQUID_IDR_COINS,
+    parse_value_to_f64, CandlePoint, DailyBuyPick, MarketResponse, OrderbookAnalysis, ScreenerCoin,
+    ScreenerResponse, TradePlan, LIQUID_IDR_COINS,
 };
 use crate::orderbook::{analyze_orderbook, analyze_trade_activity};
 use std::collections::HashMap;
 
-/// Mengurai query string sederhana (misal: `"pair=solidr&tf=1"`) menjadi `HashMap`
-/// tanpa membutuhkan crate tambahan agar waktu kompilasi tetap singkat.
+/// Estimasi biaya round-trip Indodax (Beli + Jual + Pajak) sebesar 0,51%.
+const INDODAX_ROUND_TRIP_FEE_PCT: f64 = 0.51;
+
+/// Daftar stablecoin / aset terpatok fiat-emas yang dikecualikan dari daftar Saran Buy Harian
+/// (tetap muncul di daftar Semua Koin agar bisa dipantau/difavoritkan).
+const EXCLUDED_DAILY_PICK_BASES: &[&str] = &[
+    "usdt", "usdc", "idrt", "dai", "busd", "fdusd", "pyusd", "usde", "tusd", "usdd", "usdp",
+    "rlusd", "eur", "eurs", "xaut", "paxg", "gusd",
+];
+
+/// Mengurai query string sederhana (misal: `"pair=solidr&tf=1"`) menjadi `HashMap`.
 pub fn parse_query_params(query: Option<&str>) -> HashMap<String, String> {
     let mut map = HashMap::new();
     if let Some(q) = query {
@@ -69,19 +79,140 @@ fn resolve_pair_labels(pair_lower: &str) -> (String, String) {
     (symbol, ticker_key)
 }
 
-/// Menghitung persentase perubahan harga 24 jam secara aman terhadap pembagian nol.
-fn compute_change_24h(last_price: f64, price_24h: f64) -> f64 {
-    if price_24h > 0.0 && last_price > 0.0 {
-        let pct = ((last_price - price_24h) / price_24h) * 100.0;
+/// Menghitung persentase perubahan harga secara aman terhadap pembagian nol.
+fn compute_change_pct(last_price: f64, ref_price: f64) -> f64 {
+    if ref_price > 0.0 && last_price > 0.0 {
+        let pct = ((last_price - ref_price) / ref_price) * 100.0;
         (pct * 100.0).round() / 100.0
     } else {
         0.0
     }
 }
 
+/// Membulatkan nilai ke 2 angka di belakang koma.
+#[inline]
+fn round2(v: f64) -> f64 {
+    (v * 100.0).round() / 100.0
+}
+
+/// Membentuk seri mini-grafik (sparkline) 7 titik secara deterministik dari data harga riil Indodax
+/// (`price_7d`, `price_24h`, `low_24h`, `high_24h`, `last_price`) tanpa data dummy acak.
+fn build_sparkline(
+    price_7d: f64,
+    price_24h: f64,
+    low_24h: f64,
+    high_24h: f64,
+    last_price: f64,
+) -> Vec<f64> {
+    if last_price <= 0.0 {
+        return Vec::new();
+    }
+    let p24 = if price_24h > 0.0 { price_24h } else { last_price };
+    let p7 = if price_7d > 0.0 { price_7d } else { p24 };
+    let lo = if low_24h > 0.0 { low_24h } else { last_price.min(p24) };
+    let hi = if high_24h > 0.0 { high_24h } else { last_price.max(p24) };
+    let mid_7_24 = (p7 + p24) * 0.5;
+    let mid_intraday = (lo + hi) * 0.5;
+
+    // Urutkan titik low/high sesuai arah tren 24 jam agar bentuk kurva natural & akurat
+    if last_price >= p24 {
+        vec![p7, mid_7_24, p24, lo, mid_intraday, hi, last_price]
+    } else {
+        vec![p7, mid_7_24, p24, hi, mid_intraday, lo, last_price]
+    }
+}
+
+/// Menghitung rencana Entry, Take Profit (TP), dan Stop Loss (SL) real-time untuk koin yang sedang aktif
+/// berdasarkan volatilitas 14 candle terakhir (ATR) serta posisi Tembok Beli/Jual di orderbook.
+fn build_active_trade_plan(
+    last_price: f64,
+    candles: &[CandlePoint],
+    orderbook: &OrderbookAnalysis,
+) -> TradePlan {
+    if last_price <= 0.0 {
+        return TradePlan {
+            entry_price: 0.0,
+            take_profit_price: 0.0,
+            take_profit_pct: 1.5,
+            net_profit_pct: round2(1.5 - INDODAX_ROUND_TRIP_FEE_PCT),
+            stop_loss_price: 0.0,
+            stop_loss_pct: 1.0,
+            risk_reward: 1.5,
+            basis: "Menunggu data harga pasar...".to_string(),
+        };
+    }
+
+    // 1. Hitung rata-rata rentang volatilitas candle 14 periode terakhir dalam persen
+    let recent_slice = if candles.len() > 14 {
+        &candles[candles.len() - 14..]
+    } else {
+        candles
+    };
+
+    let avg_candle_range_pct = if !recent_slice.is_empty() {
+        let sum_pct: f64 = recent_slice
+            .iter()
+            .filter(|c| c.close > 0.0)
+            .map(|c| ((c.high - c.low).max(0.0) / c.close) * 100.0)
+            .sum();
+        sum_pct / (recent_slice.len() as f64)
+    } else {
+        0.4
+    };
+
+    // Baseline SL & TP berbasis volatilitas (selalu menutup fee Indodax 0,51%)
+    let mut sl_pct = (avg_candle_range_pct * 2.2).clamp(1.0, 2.2);
+    let mut tp_pct = (sl_pct * 1.75).clamp(1.6, 4.0);
+    let mut anchored_tp = false;
+    let mut anchored_sl = false;
+
+    // 2. Jika ada Tembok Jual Terkuat pada jarak sehat (+1,3% s/d +4,5%), pasang TP tepat di bawahnya
+    if let Some(ref sell_wall) = orderbook.strongest_sell_wall {
+        let wall_dist_pct = ((sell_wall.price - last_price) / last_price) * 100.0;
+        if (1.3..=4.5).contains(&wall_dist_pct) {
+            tp_pct = (wall_dist_pct - 0.12).max(1.2);
+            anchored_tp = true;
+        }
+    }
+
+    // 3. Jika ada Tembok Beli Terkuat pada jarak aman (-0,8% s/d -2,4%), pasang SL tepat di bawahnya
+    if let Some(ref buy_wall) = orderbook.strongest_buy_wall {
+        let wall_dist_pct = ((last_price - buy_wall.price) / last_price) * 100.0;
+        if (0.8..=2.4).contains(&wall_dist_pct) {
+            sl_pct = (wall_dist_pct + 0.15).min(2.6);
+            anchored_sl = true;
+        }
+    }
+
+    // Pastikan Risk/Reward tetap sehat minimal 1 : 1.35
+    if tp_pct < sl_pct * 1.35 {
+        tp_pct = (sl_pct * 1.5).clamp(1.6, 4.5);
+    }
+
+    let take_profit_price = last_price * (1.0 + tp_pct / 100.0);
+    let stop_loss_price = last_price * (1.0 - sl_pct / 100.0);
+    let risk_reward = if sl_pct > 0.0 { tp_pct / sl_pct } else { 1.5 };
+
+    let basis = match (anchored_tp, anchored_sl) {
+        (true, true) => "TP tepat di bawah Tembok Jual • SL di bawah Tembok Beli".to_string(),
+        (true, false) => "TP tepat di bawah Tembok Jual • SL berbasis volatilitas".to_string(),
+        (false, true) => "SL di bawah Tembok Beli • TP berbasis rasio Risk/Reward".to_string(),
+        (false, false) => "Kalkulasi otomatis dari volatilitas candle aktif & fee Indodax".to_string(),
+    };
+
+    TradePlan {
+        entry_price: last_price,
+        take_profit_price,
+        take_profit_pct: round2(tp_pct),
+        net_profit_pct: round2(tp_pct - INDODAX_ROUND_TRIP_FEE_PCT),
+        stop_loss_price,
+        stop_loss_pct: round2(sl_pct),
+        risk_reward: round2(risk_reward),
+        basis,
+    }
+}
+
 /// Orkestrator utama untuk endpoint `GET /api/market?pair={pair}&tf={tf}`.
-/// Menarik OHLCV, Depth, Trades, dan Summaries secara paralel (`tokio::try_join!`)
-/// agar latensi respons sangat rendah untuk polling tiap 2 detik.
 pub async fn build_market_response(
     raw_pair: Option<&str>,
     raw_tf: Option<&str>,
@@ -93,7 +224,6 @@ pub async fn build_market_response(
 
     let client = IndodaxClient::new()?;
 
-    // Eksekusi 4 panggilan API Indodax secara serentak (paralel)
     let (candles, depth, trades, summaries) = tokio::try_join!(
         client.fetch_ohlcv(&pair_upper, &timeframe),
         client.fetch_depth(&pair_lower),
@@ -101,17 +231,14 @@ pub async fn build_market_response(
         client.fetch_summaries(),
     )?;
 
-    // Hitung indikator teknikal langsung di Rust (f64)
     let ema9 = calculate_ema(&candles, 9);
     let ema21 = calculate_ema(&candles, 21);
     let rsi = calculate_rsi_wilder(&candles, 14);
 
-    // Analisis orderbook (25 antrean teratas) dan kecepatan transaksi 1 menit terakhir
     let now_ts = IndodaxClient::now_unix_secs();
     let orderbook = analyze_orderbook(&depth, 25);
     let activity = analyze_trade_activity(&trades, now_ts);
 
-    // Ambil metrik 24 jam dari summaries (fallback ke candle terakhir jika ticker tidak tersedia)
     let ticker = summaries.tickers.get(&ticker_key);
     let last_from_candle = candles.last().map(|c| c.close).unwrap_or(0.0);
     let last_price = ticker
@@ -124,10 +251,12 @@ pub async fn build_market_response(
         .map(parse_value_to_f64)
         .unwrap_or(0.0);
 
-    let change_24h_percent = compute_change_24h(last_price, price_24h);
+    let change_24h_percent = compute_change_pct(last_price, price_24h);
     let high_24h = ticker.map(|t| t.high).unwrap_or(last_price);
     let low_24h = ticker.map(|t| t.low).unwrap_or(last_price);
     let volume_24h_idr = ticker.map(|t| t.vol_idr).unwrap_or(0.0);
+
+    let trade_plan = build_active_trade_plan(last_price, &candles, &orderbook);
 
     Ok(MarketResponse {
         pair: pair_lower,
@@ -144,50 +273,235 @@ pub async fn build_market_response(
         rsi,
         orderbook,
         activity,
+        trade_plan,
         updated_at: now_ts,
     })
 }
 
+/// Menilai & menyusun daftar "Saran Buy Hari Ini" secara real-time dari seluruh pasar IDR Indodax.
+/// Kriteria kuantitatif:
+/// 1. Likuiditas tinggi (Volume 24j >= Rp 500 Juta) & spread Bid-Ask tipis (< 1,2%)
+/// 2. Bukan stablecoin/aset emas statis
+/// 3. Volatilitas harian cukup untuk menutup fee Indodax 0,51% (`range_24h >= 2,5%`)
+/// 4. Posisi harga tidak di pucuk tertinggi 24 jam (prioritas area pantulan support / momentum awal)
+fn build_daily_buy_picks(
+    coins: &[ScreenerCoin],
+    prices_7d: &HashMap<String, serde_json::Value>,
+) -> Vec<DailyBuyPick> {
+    let mut candidates: Vec<DailyBuyPick> = Vec::new();
+
+    for coin in coins {
+        let base_lower = coin.base_asset.to_ascii_lowercase();
+        if EXCLUDED_DAILY_PICK_BASES.contains(&base_lower.as_str()) {
+            continue;
+        }
+        if coin.last_price <= 0.0
+            || coin.high_24h <= coin.low_24h
+            || coin.low_24h <= 0.0
+            || coin.volume_24h_idr < 500_000_000.0
+            || coin.spread_pct > 1.2
+        {
+            continue;
+        }
+
+        let range_24h_pct = ((coin.high_24h - coin.low_24h) / coin.low_24h) * 100.0;
+        if range_24h_pct < 2.5 {
+            continue;
+        }
+
+        // Posisi harga dalam rentang 24 jam (0.0 = terendah, 1.0 = tertinggi)
+        let pos_in_range =
+            ((coin.last_price - coin.low_24h) / (coin.high_24h - coin.low_24h)).clamp(0.0, 1.0);
+        // Hindari mengejar koin yang sudah terlalu dekat puncak 24j (> 82%)
+        if pos_in_range > 0.82 {
+            continue;
+        }
+
+        let price_7d = prices_7d
+            .get(&coin.pair)
+            .map(parse_value_to_f64)
+            .unwrap_or(0.0);
+        let change_7d_pct = compute_change_pct(coin.last_price, price_7d);
+
+        // Hitung skor peluang (maks 100)
+        let mut score: f64 = 45.0;
+
+        // 1. Bonus likuiditas volume 24j
+        if coin.volume_24h_idr >= 15_000_000_000.0 {
+            score += 20.0;
+        } else if coin.volume_24h_idr >= 5_000_000_000.0 {
+            score += 15.0;
+        } else if coin.volume_24h_idr >= 1_500_000_000.0 {
+            score += 10.0;
+        } else {
+            score += 5.0;
+        }
+
+        // 2. Bonus posisi harga ideal (area pantulan 15% - 55% rentang 24j)
+        if (0.12..=0.45).contains(&pos_in_range) {
+            score += 18.0;
+        } else if (0.45..=0.65).contains(&pos_in_range) {
+            score += 11.0;
+        } else {
+            score += 4.0;
+        }
+
+        // 3. Bonus spread tipis (eksekusi cepat & murah)
+        if coin.spread_pct <= 0.15 {
+            score += 10.0;
+        } else if coin.spread_pct <= 0.4 {
+            score += 6.0;
+        }
+
+        // 4. Bonus volatilitas sehat untuk scalping harian (3% - 14%)
+        if (3.5..=14.0).contains(&range_24h_pct) {
+            score += 7.0;
+        }
+
+        // Penalti ringan bila tren mingguan turun terlalu curam (-25%+)
+        if change_7d_pct < -25.0 {
+            score -= 6.0;
+        }
+
+        let final_score = score.clamp(50.0, 97.0).round() as u8;
+
+        // Hitung target TP & SL dinamis berbasis volatilitas & ruang menuju High 24j
+        let room_to_high_pct = ((coin.high_24h - coin.last_price) / coin.last_price) * 100.0;
+        let sl_pct = (range_24h_pct * 0.18).clamp(1.1, 2.3);
+        let raw_tp_pct = (sl_pct * 1.8).clamp(2.0, 4.5);
+        // Jangan pasang TP lebih tinggi dari puncak 24j jika ruangnya wajar
+        let tp_pct = if room_to_high_pct >= 1.8 {
+            raw_tp_pct.min(room_to_high_pct * 0.85).max(1.8)
+        } else {
+            raw_tp_pct
+        };
+
+        let take_profit_price = coin.last_price * (1.0 + tp_pct / 100.0);
+        let stop_loss_price = coin.last_price * (1.0 - sl_pct / 100.0);
+        let risk_reward = tp_pct / sl_pct;
+
+        let setup_label = if pos_in_range <= 0.35 {
+            "Pantulan Support".to_string()
+        } else if coin.change_24h_percent >= 1.5 {
+            "Momentum Naik".to_string()
+        } else {
+            "Akumulasi Likuid".to_string()
+        };
+
+        let pos_pct = (pos_in_range * 100.0).round() as u32;
+        let reason = format!(
+            "Posisi {}% rentang 24j • Volatilitas {:.1}% • Spread {:.2}%",
+            pos_pct, range_24h_pct, coin.spread_pct
+        );
+
+        candidates.push(DailyBuyPick {
+            pair: coin.pair.clone(),
+            symbol: coin.symbol.clone(),
+            base_asset: coin.base_asset.clone(),
+            name: coin.name.clone(),
+            last_price: coin.last_price,
+            change_24h_percent: coin.change_24h_percent,
+            volume_24h_idr: coin.volume_24h_idr,
+            score: final_score,
+            setup_label,
+            entry_price: coin.last_price,
+            take_profit_price,
+            take_profit_pct: round2(tp_pct),
+            net_profit_pct: round2(tp_pct - INDODAX_ROUND_TRIP_FEE_PCT),
+            stop_loss_price,
+            stop_loss_pct: round2(sl_pct),
+            risk_reward: round2(risk_reward),
+            reason,
+            sparkline: coin.sparkline.clone(),
+        });
+    }
+
+    // Urutkan berdasarkan skor tertinggi, lalu volume 24j tertinggi
+    candidates.sort_by(|a, b| {
+        b.score
+            .cmp(&a.score)
+            .then_with(|| b.volume_24h_idr.total_cmp(&a.volume_24h_idr))
+    });
+
+    candidates.truncate(6);
+    candidates
+}
+
 /// Orkestrator utama untuk endpoint `GET /api/screener`.
-/// Mengambil data live 12 koin IDR paling likuid dari `https://indodax.com/api/summaries`.
+/// Mengembalikan **seluruh koin IDR aktif di Indodax** (diurutkan volume tertinggi)
+/// beserta daftar **Saran Buy Hari Ini** lengkap dengan saran TP & SL real-time.
 pub async fn build_screener_response() -> Result<ScreenerResponse, ClientError> {
     let client = IndodaxClient::new()?;
     let summaries = client.fetch_summaries().await?;
     let now_ts = IndodaxClient::now_unix_secs();
 
-    let mut coins = Vec::with_capacity(LIQUID_IDR_COINS.len());
+    let mut coins: Vec<ScreenerCoin> = Vec::with_capacity(summaries.tickers.len());
 
-    for meta in LIQUID_IDR_COINS {
-        if let Some(ticker) = summaries.tickers.get(meta.ticker_key) {
-            let price_24h = summaries
-                .prices_24h
-                .get(meta.pair)
-                .map(parse_value_to_f64)
-                .unwrap_or(0.0);
-
-            let change_24h_percent = compute_change_24h(ticker.last, price_24h);
-            let name = if ticker.name.trim().is_empty() {
-                meta.fallback_name.to_string()
-            } else {
-                ticker.name.clone()
-            };
-
-            coins.push(ScreenerCoin {
-                pair: meta.pair.to_string(),
-                symbol: meta.symbol.to_string(),
-                base_asset: meta.base_asset.to_string(),
-                name,
-                last_price: ticker.last,
-                change_24h_percent,
-                volume_24h_idr: ticker.vol_idr,
-                high_24h: ticker.high,
-                low_24h: ticker.low,
-            });
+    for (ticker_key, ticker) in &summaries.tickers {
+        // Ambil hanya pasar Rupiah (`*_idr`) yang aktif diperdagangkan
+        let Some(base_raw) = ticker_key.strip_suffix("_idr") else {
+            continue;
+        };
+        if ticker.last <= 0.0 || base_raw.is_empty() {
+            continue;
         }
+
+        let pair = format!("{}idr", base_raw);
+        let base_asset = base_raw.to_ascii_uppercase();
+        let symbol = format!("{}/IDR", base_asset);
+
+        let price_24h = summaries
+            .prices_24h
+            .get(&pair)
+            .map(parse_value_to_f64)
+            .unwrap_or(0.0);
+
+        let price_7d = summaries
+            .prices_7d
+            .get(&pair)
+            .map(parse_value_to_f64)
+            .unwrap_or(0.0);
+
+        let change_24h_percent = compute_change_pct(ticker.last, price_24h);
+        let spread_pct = if ticker.buy > 0.0 && ticker.sell > ticker.buy && ticker.last > 0.0 {
+            round2(((ticker.sell - ticker.buy) / ticker.last) * 100.0)
+        } else {
+            0.0
+        };
+
+        let name = if ticker.name.trim().is_empty() {
+            base_asset.clone()
+        } else {
+            ticker.name.clone()
+        };
+
+        let sparkline = build_sparkline(price_7d, price_24h, ticker.low, ticker.high, ticker.last);
+
+        coins.push(ScreenerCoin {
+            pair,
+            symbol,
+            base_asset,
+            name,
+            last_price: ticker.last,
+            change_24h_percent,
+            volume_24h_idr: ticker.vol_idr,
+            high_24h: ticker.high,
+            low_24h: ticker.low,
+            spread_pct,
+            sparkline,
+        });
     }
+
+    // Urutkan seluruh pasar dari volume 24 jam Rupiah terbesar
+    coins.sort_by(|a, b| b.volume_24h_idr.total_cmp(&a.volume_24h_idr));
+
+    let daily_picks = build_daily_buy_picks(&coins, &summaries.prices_7d);
+    let total_coins = coins.len();
 
     Ok(ScreenerResponse {
         coins,
+        daily_picks,
+        total_coins,
         updated_at: now_ts,
     })
 }
