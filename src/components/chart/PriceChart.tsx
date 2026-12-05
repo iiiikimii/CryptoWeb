@@ -30,6 +30,7 @@ interface PriceChartProps {
   candles: CandlePoint[];
   ema9: IndicatorPoint[];
   ema21: IndicatorPoint[];
+  ema50?: IndicatorPoint[];
   lastPrice: number;
   isLoading: boolean;
 }
@@ -48,6 +49,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
   candles,
   ema9,
   ema21,
+  ema50 = [],
   lastPrice,
   isLoading,
 }) => {
@@ -56,6 +58,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
   const candleSeriesRef = useRef<ISeriesApi<'Candlestick'> | null>(null);
   const ema9SeriesRef = useRef<ISeriesApi<'Line'> | null>(null);
   const ema21SeriesRef = useRef<ISeriesApi<'Line'> | null>(null);
+  const ema50SeriesRef = useRef<ISeriesApi<'Line'> | null>(null);
   const lastFittedKeyRef = useRef<string>('');
 
   useEffect(() => {
@@ -129,10 +132,20 @@ export const PriceChart: React.FC<PriceChartProps> = ({
       crosshairMarkerVisible: true,
     });
 
+    const ema50Series = chart.addLineSeries({
+      color: '#A855F7',
+      lineWidth: 1,
+      lineStyle: LineStyle.Dashed,
+      priceLineVisible: false,
+      lastValueVisible: false,
+      crosshairMarkerVisible: true,
+    });
+
     chartRef.current = chart;
     candleSeriesRef.current = candleSeries;
     ema9SeriesRef.current = ema9Series;
     ema21SeriesRef.current = ema21Series;
+    ema50SeriesRef.current = ema50Series;
 
     const resizeObserver = new ResizeObserver((entries) => {
       for (const entry of entries) {
@@ -151,6 +164,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
       candleSeriesRef.current = null;
       ema9SeriesRef.current = null;
       ema21SeriesRef.current = null;
+      ema50SeriesRef.current = null;
     };
   }, []);
 
@@ -158,13 +172,15 @@ export const PriceChart: React.FC<PriceChartProps> = ({
     const candleSeries = candleSeriesRef.current;
     const ema9Series = ema9SeriesRef.current;
     const ema21Series = ema21SeriesRef.current;
+    const ema50Series = ema50SeriesRef.current;
     const chart = chartRef.current;
-    if (!candleSeries || !ema9Series || !ema21Series || !chart) return;
+    if (!candleSeries || !ema9Series || !ema21Series || !ema50Series || !chart) return;
 
     if (candles.length === 0) {
       candleSeries.setData([]);
       ema9Series.setData([]);
       ema21Series.setData([]);
+      ema50Series.setData([]);
       return;
     }
 
@@ -175,6 +191,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
     candleSeries.applyOptions({ priceFormat });
     ema9Series.applyOptions({ priceFormat });
     ema21Series.applyOptions({ priceFormat });
+    ema50Series.applyOptions({ priceFormat });
 
     const WIB_OFFSET_SECS = 7 * 3600;
 
@@ -202,18 +219,26 @@ export const PriceChart: React.FC<PriceChartProps> = ({
       }))
     );
 
+    ema50Series.setData(
+      ema50.map((pt) => ({
+        time: (pt.time + WIB_OFFSET_SECS) as UTCTimestamp,
+        value: pt.value,
+      }))
+    );
+
     const currentKey = `${pair}:${timeframe}`;
     if (lastFittedKeyRef.current !== currentKey) {
       chart.timeScale().fitContent();
       lastFittedKeyRef.current = currentKey;
     }
-  }, [pair, timeframe, candles, ema9, ema21, lastPrice]);
+  }, [pair, timeframe, candles, ema9, ema21, ema50, lastPrice]);
 
   const emaSummary = useMemo(() => {
     const latestEma9 = ema9.length > 0 ? ema9[ema9.length - 1].value : null;
     const latestEma21 = ema21.length > 0 ? ema21[ema21.length - 1].value : null;
-    return { latestEma9, latestEma21 };
-  }, [ema9, ema21]);
+    const latestEma50 = ema50.length > 0 ? ema50[ema50.length - 1].value : null;
+    return { latestEma9, latestEma21, latestEma50 };
+  }, [ema9, ema21, ema50]);
 
   return (
     <section className="rounded-2xl border border-white/[0.06] bg-[#12161F] flex flex-col">
@@ -240,6 +265,15 @@ export const PriceChart: React.FC<PriceChartProps> = ({
               <span className="text-zinc-300">
                 {emaSummary.latestEma21 !== null
                   ? formatIdrPrice(emaSummary.latestEma21, false)
+                  : '-'}
+              </span>
+            </span>
+            <span className="hidden sm:inline-flex items-center gap-1.5 text-purple-400">
+              <span className="w-2 h-0.5 bg-purple-400 rounded-full" />
+              EMA 50{' '}
+              <span className="text-zinc-300">
+                {emaSummary.latestEma50 !== null
+                  ? formatIdrPrice(emaSummary.latestEma50, false)
                   : '-'}
               </span>
             </span>

@@ -1,13 +1,11 @@
 /**
- * Root Layout — IndodaxPulse Modern Crypto Terminal.
+ * Root Layout — IndodaxPulse Pro Crypto Analysis, Scalping & Real-Time News Platform.
  *
- * Struktur nyaman, bersih, dan tidak penuh sesak:
- * 1. Top Header dengan Search Bar 400+ Koin Indodax + Tombol Panduan + Status Live
- * 2. Bagian Pertama Halaman Awal: Kartu "Koin Favorit Anda" (masing-masing tampil grafik mini)
- * 3. Navigasi 3 Tab Bersih:
- *    - `Chart & Analisis`: Studio Grafik Candlestick TradingView + Entry/TP/SL + RSI + Orderbook + Kalkulator/Paper Trading
- *    - `Saran Buy Hari Ini`: Rekomendasi real-time Rust lengkap dengan grafik mini & TP/SL
- *    - `Semua Koin Indodax`: Seluruh 400+ pasar IDR dengan pencarian, filter, bintang favorit, & grafik mini di setiap koin
+ * 4 Tab Utama yang Rapi & Nyaman:
+ * 1. `Chart & Analisis`: Hero koin + Sinyal + Candlestick (EMA 9/21/50) + RSI + Analisis 7 Indikator & Entry Bertahap + Orderbook + Kalkulator/Paper Trading
+ * 2. `Saran Buy Hari Ini`: Kandidat buy harian real-time dari Rust lengkap dengan grafik mini & TP/SL
+ * 3. `Berita & Sesi Pasar`: Jam buka/tutup sesi pasar dunia (WIB), Fear & Greed Index, Calling Koin dari Berita, & Feed Berita Crypto real-time
+ * 4. `Semua Koin Indodax`: Seluruh 430+ pasar IDR dengan pencarian, filter, bintang favorit, & grafik mini di setiap koin
  */
 
 import React, { useMemo, useRef, useState } from 'react';
@@ -15,25 +13,29 @@ import {
   AlertTriangle,
   BarChart3,
   Globe2,
+  Newspaper,
   Target,
   Wifi,
 } from 'lucide-react';
 import { DailyBuyPicks } from './components/analysis/DailyBuyPicks';
+import { DeepAnalysisPanel } from './components/analysis/DeepAnalysisPanel';
 import { OrderbookTranslator } from './components/analysis/OrderbookTranslator';
 import { SignalSummary } from './components/analysis/SignalSummary';
 import { PriceChart } from './components/chart/PriceChart';
 import { RsiPanel } from './components/chart/RsiPanel';
 import { BeginnerGuideModal } from './components/layout/BeginnerGuideModal';
 import { Header } from './components/layout/Header';
+import { MarketNewsHub } from './components/news/MarketNewsHub';
 import { CoinRadar } from './components/screener/CoinRadar';
 import { FavoritesBar } from './components/screener/FavoritesBar';
 import { PaperTradingSimulator } from './components/tools/PaperTradingSimulator';
 import { ScalpingCalculator } from './components/tools/ScalpingCalculator';
 import { useFavorites } from './hooks/useFavorites';
 import { useMarketData } from './hooks/useMarketData';
+import { useMarketNews } from './hooks/useMarketNews';
 import { SUPPORTED_COINS, type TimeframeOption } from './types/market';
 
-type MainView = 'studio' | 'picks' | 'markets';
+type MainView = 'studio' | 'picks' | 'news' | 'markets';
 type ExecutionTab = 'calculator' | 'paper';
 
 export const App: React.FC = () => {
@@ -59,6 +61,12 @@ export const App: React.FC = () => {
     refetchNow,
   } = useMarketData(selectedPair, timeframe);
 
+  const {
+    news,
+    isLoading: isLoadingNews,
+    refetchNews,
+  } = useMarketNews();
+
   const activeCoin = useMemo(() => {
     const fromScreener = screener.find((c) => c.pair === selectedPair);
     if (fromScreener) return fromScreener;
@@ -79,6 +87,8 @@ export const App: React.FC = () => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const newsCallsCount = news?.coinCalls?.length ?? 0;
+
   return (
     <div
       className="min-h-screen bg-[#0B0E14] text-zinc-100 flex flex-col overflow-x-clip"
@@ -87,7 +97,7 @@ export const App: React.FC = () => {
           'radial-gradient(ellipse 75% 32% at 50% -8%, rgba(16, 185, 129, 0.08), transparent)',
       }}
     >
-      {/* 1. Top Navigation Bar + Search 400+ Koin */}
+      {/* 1. Top Navigation Bar + Logo + Search 400+ Koin */}
       <Header
         selectedPair={selectedPair}
         onSelectPair={handleSelectCoin}
@@ -102,9 +112,8 @@ export const App: React.FC = () => {
         searchInputRef={searchInputRef}
       />
 
-      {/* Konten Utama dengan Ruang Napas Nyaman */}
       <main className="flex-1 max-w-[1480px] w-full mx-auto px-4 sm:px-6 py-5 sm:py-6 space-y-6">
-        {/* Status Halus Reconnecting (Data Terakhir Tetap Tampil) */}
+        {/* Status Halus Reconnecting */}
         {connectionState === 'reconnecting' && errorMessage && (
           <div className="rounded-2xl border border-amber-500/25 bg-[#151820] px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-200">
             <div className="flex items-center gap-2">
@@ -152,13 +161,13 @@ export const App: React.FC = () => {
           onAddFavoriteClick={handleFocusSearch}
         />
 
-        {/* 3. Navigasi 3 Tab Utama agar Nyaman, Fokus, & Tidak Penuh Sesak */}
+        {/* 3. Navigasi 4 Tab Utama */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.06] pb-3">
           <div className="inline-flex flex-wrap items-center gap-1.5 bg-[#12161F] p-1 rounded-2xl border border-white/[0.06]">
             <button
               type="button"
               onClick={() => setMainView('studio')}
-              className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all ${
+              className={`inline-flex items-center gap-2 px-3.5 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all ${
                 mainView === 'studio'
                   ? 'bg-white text-zinc-950 shadow-sm'
                   : 'text-zinc-400 hover:text-white'
@@ -180,7 +189,7 @@ export const App: React.FC = () => {
             <button
               type="button"
               onClick={() => setMainView('picks')}
-              className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all ${
+              className={`inline-flex items-center gap-2 px-3.5 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all ${
                 mainView === 'picks'
                   ? 'bg-white text-zinc-950 shadow-sm'
                   : 'text-zinc-400 hover:text-white'
@@ -203,15 +212,39 @@ export const App: React.FC = () => {
 
             <button
               type="button"
+              onClick={() => setMainView('news')}
+              className={`inline-flex items-center gap-2 px-3.5 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all ${
+                mainView === 'news'
+                  ? 'bg-white text-zinc-950 shadow-sm'
+                  : 'text-zinc-400 hover:text-white'
+              }`}
+            >
+              <Newspaper className="w-4 h-4" />
+              <span>Berita &amp; Sesi Pasar</span>
+              {newsCallsCount > 0 && (
+                <span
+                  className={`text-[11px] font-mono px-1.5 py-0.5 rounded-md ${
+                    mainView === 'news'
+                      ? 'bg-sky-600 text-white'
+                      : 'bg-sky-500/15 text-sky-300'
+                  }`}
+                >
+                  {newsCallsCount} Call
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
               onClick={() => setMainView('markets')}
-              className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all ${
+              className={`inline-flex items-center gap-2 px-3.5 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all ${
                 mainView === 'markets'
                   ? 'bg-white text-zinc-950 shadow-sm'
                   : 'text-zinc-400 hover:text-white'
               }`}
             >
               <Globe2 className="w-4 h-4" />
-              <span>Semua Koin Indodax</span>
+              <span>Semua Koin</span>
               {totalCoins > 0 && (
                 <span
                   className={`text-[11px] font-mono px-1.5 py-0.5 rounded-md ${
@@ -230,7 +263,6 @@ export const App: React.FC = () => {
         {/* 4. Konten Tab Aktif */}
         {mainView === 'studio' && (
           <div className="space-y-5">
-            {/* Hero Koin Aktif + Sinyal + Rencana TP/SL */}
             <SignalSummary
               market={market}
               coinName={activeCoin.name}
@@ -239,9 +271,8 @@ export const App: React.FC = () => {
               onToggleFavorite={() => toggleFavorite(selectedPair)}
             />
 
-            {/* Grid 2 Kolom Lapang */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-              {/* Kiri (8 kol): Grafik Candlestick + RSI */}
+              {/* Kiri (8 kol): Candlestick (EMA 9/21/50) -> RSI -> Analisis 7 Indikator & Entry Bertahap */}
               <div className="lg:col-span-8 flex flex-col gap-5">
                 <PriceChart
                   pair={selectedPair}
@@ -251,15 +282,21 @@ export const App: React.FC = () => {
                   candles={market?.candles ?? []}
                   ema9={market?.ema9 ?? []}
                   ema21={market?.ema21 ?? []}
+                  ema50={market?.ema50 ?? []}
                   lastPrice={market?.lastPrice ?? 0}
                   isLoading={isLoadingMarket}
                 />
 
                 <RsiPanel rsi={market?.rsi ?? null} />
+
+                <DeepAnalysisPanel
+                  analysis={market?.deepAnalysis}
+                  symbol={market?.symbol ?? activeCoin.symbol}
+                />
               </div>
 
               {/* Kanan (4 kol): Orderbook + Tab Dock (Kalkulator | Paper Trading) */}
-              <div className="lg:col-span-4 flex flex-col gap-5">
+              <div className="lg:col-span-4 flex flex-col gap-5 lg:sticky lg:top-20">
                 <OrderbookTranslator
                   orderbook={market?.orderbook ?? null}
                   activity={market?.activity ?? null}
@@ -335,6 +372,16 @@ export const App: React.FC = () => {
           />
         )}
 
+        {mainView === 'news' && (
+          <MarketNewsHub
+            news={news}
+            screener={screener}
+            isLoading={isLoadingNews}
+            onRefresh={refetchNews}
+            onSelectPair={handleSelectCoin}
+          />
+        )}
+
         {mainView === 'markets' && (
           <CoinRadar
             coins={screener}
@@ -348,15 +395,23 @@ export const App: React.FC = () => {
         )}
       </main>
 
-      {/* Modal Panduan Cepat Pemula */}
       <BeginnerGuideModal
         isOpen={isGuideOpen}
         onClose={() => setIsGuideOpen(false)}
       />
 
-      <footer className="border-t border-white/[0.05] py-4 px-4 text-center text-xs text-zinc-500">
-        IndodaxPulse · Data pasar live dari API publik Indodax via Rust Serverless Engine · Alat
-        bantu analisis teknikal, bukan saran finansial mutlak.
+      <footer className="border-t border-white/[0.05] py-4 px-4">
+        <div className="max-w-[1480px] mx-auto flex flex-wrap items-center justify-center gap-2 text-xs text-zinc-500">
+          <img
+            src="/images/logo.jpg"
+            alt="Logo"
+            className="w-5 h-5 rounded-md object-cover opacity-80"
+          />
+          <span>
+            IndodaxPulse · Data pasar live Indodax &amp; berita global via Rust Serverless Engine ·
+            Alat bantu analisis teknikal, bukan saran finansial mutlak.
+          </span>
+        </div>
       </footer>
     </div>
   );

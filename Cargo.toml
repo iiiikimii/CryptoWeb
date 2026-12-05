@@ -18,6 +18,10 @@ path = "api/market.rs"
 name = "screener"
 path = "api/screener.rs"
 
+[[bin]]
+name = "news"
+path = "api/news.rs"
+
 [dependencies]
 # HTTP client ringan berbasis rustls-tls (tanpa ketergantungan OpenSSL sistem -> compile jauh lebih cepat di Vercel)
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }

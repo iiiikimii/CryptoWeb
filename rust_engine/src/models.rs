@@ -1,13 +1,10 @@
-//! Struct data JSON untuk komunikasi dengan API publik Indodax dan Frontend React.
-//! Seluruh field response frontend menggunakan `camelCase` agar sinkron 1:1
-//! dengan interface TypeScript di `src/types/market.ts`.
+//! Struct data JSON untuk komunikasi dengan API publik Indodax, Feed Berita Crypto, dan Frontend React.
+//! Seluruh field response frontend menggunakan `camelCase` agar sinkron 1:1 dengan `src/types/market.ts`.
 
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
 
-/// Metadata statis untuk koin populer utama (fallback label & referensi).
-/// Seluruh koin `*_idr` Indodax kini juga dimuat otomatis secara dinamis di `/api/screener`.
 #[derive(Debug, Clone, Copy)]
 pub struct CoinMeta {
     pub pair: &'static str,
@@ -17,7 +14,6 @@ pub struct CoinMeta {
     pub fallback_name: &'static str,
 }
 
-/// 12 koin IDR populer sebagai referensi default.
 pub const LIQUID_IDR_COINS: &[CoinMeta] = &[
     CoinMeta { pair: "btcidr", ticker_key: "btc_idr", symbol: "BTC/IDR", base_asset: "BTC", fallback_name: "Bitcoin" },
     CoinMeta { pair: "solidr", ticker_key: "sol_idr", symbol: "SOL/IDR", base_asset: "SOL", fallback_name: "Solana" },
@@ -33,7 +29,6 @@ pub const LIQUID_IDR_COINS: &[CoinMeta] = &[
     CoinMeta { pair: "trxidr", ticker_key: "trx_idr", symbol: "TRX/IDR", base_asset: "TRX", fallback_name: "Tron" },
 ];
 
-/// Helper fleksibel untuk mengubah `serde_json::Value` (angka maupun string angka) ke `f64`.
 pub fn parse_value_to_f64(value: &Value) -> f64 {
     match value {
         Value::Number(n) => n.as_f64().unwrap_or(0.0),
@@ -42,7 +37,6 @@ pub fn parse_value_to_f64(value: &Value) -> f64 {
     }
 }
 
-/// Helper fleksibel untuk mengubah `serde_json::Value` (angka maupun string) ke `i64`.
 pub fn parse_value_to_i64(value: &Value) -> i64 {
     match value {
         Value::Number(n) => n.as_i64().unwrap_or(0),
@@ -139,7 +133,7 @@ pub struct IndodaxTickerRaw {
 }
 
 // ============================================================================
-// 2. DTO RESPONS RINGKAS UNTUK FRONTEND REACT
+// 2. DTO ANALISIS TEKNIKAL MENDALAM (7 INDIKATOR + STRATEGI ENTRY)
 // ============================================================================
 
 #[derive(Debug, Clone, Serialize)]
@@ -167,6 +161,109 @@ pub struct RsiSnapshot {
     pub signal: String,
     pub zone: String,
     pub series: Vec<IndicatorPoint>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MacdSnapshot {
+    pub macd_line: f64,
+    pub signal_line: f64,
+    pub histogram: f64,
+    pub trend: String,
+    pub signal: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BollingerSnapshot {
+    pub upper: f64,
+    pub middle: f64,
+    pub lower: f64,
+    pub bandwidth_pct: f64,
+    pub percent_b: f64,
+    pub status: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StochRsiSnapshot {
+    pub k: f64,
+    pub d: f64,
+    pub zone: String,
+    pub signal: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VwapSnapshot {
+    pub value: f64,
+    pub diff_pct: f64,
+    pub position: String,
+    pub signal: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VolumeAnalysis {
+    pub latest_volume: f64,
+    pub avg_volume_20: f64,
+    pub rvol: f64,
+    pub status: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PivotLevels {
+    pub pivot: f64,
+    pub s1: f64,
+    pub s2: f64,
+    pub r1: f64,
+    pub r2: f64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IndicatorCheck {
+    pub name: String,
+    pub value_text: String,
+    pub bias: String, // "bullish" | "bearish" | "neutral"
+    pub explanation: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EntryZone {
+    pub label: String,
+    pub price: f64,
+    pub allocation_pct: u8,
+    pub note: String,
+}
+
+/// Analisis multi-indikator lengkap + panduan entry bertahap (Scaling-In / TP1 & TP2 / SL).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeepAnalysis {
+    pub confluence_score: u8,
+    pub confluence_label: String,
+    pub ema50_value: Option<f64>,
+    pub atr_value: f64,
+    pub atr_pct: f64,
+    pub macd: Option<MacdSnapshot>,
+    pub bollinger: Option<BollingerSnapshot>,
+    pub stoch_rsi: Option<StochRsiSnapshot>,
+    pub vwap: Option<VwapSnapshot>,
+    pub volume: VolumeAnalysis,
+    pub pivots: PivotLevels,
+    pub checks: Vec<IndicatorCheck>,
+    pub entry_zones: Vec<EntryZone>,
+    pub tp1_price: f64,
+    pub tp1_pct: f64,
+    pub tp2_price: f64,
+    pub tp2_pct: f64,
+    pub sl_price: f64,
+    pub sl_pct: f64,
+    pub risk_reward: f64,
+    pub strategy_steps: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -199,8 +296,6 @@ pub struct MarketActivity {
     pub level: String,
 }
 
-/// Rencana trading real-time (Entry, Take Profit, Stop Loss, Risk/Reward)
-/// yang dihitung otomatis oleh Rust berdasarkan volatilitas candle & tembok orderbook.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TradePlan {
@@ -214,7 +309,6 @@ pub struct TradePlan {
     pub basis: String,
 }
 
-/// Respons lengkap endpoint `GET /api/market?pair=solidr&tf=1`.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MarketResponse {
@@ -229,14 +323,19 @@ pub struct MarketResponse {
     pub candles: Vec<CandlePoint>,
     pub ema9: Vec<IndicatorPoint>,
     pub ema21: Vec<IndicatorPoint>,
+    pub ema50: Vec<IndicatorPoint>,
     pub rsi: RsiSnapshot,
     pub orderbook: OrderbookAnalysis,
     pub activity: MarketActivity,
     pub trade_plan: TradePlan,
+    pub deep_analysis: DeepAnalysis,
     pub updated_at: i64,
 }
 
-/// Data satu koin IDR untuk daftar seluruh pasar Indodax (`GET /api/screener`).
+// ============================================================================
+// 3. DTO SCREENER & BERITA CRYPTO REAL-TIME
+// ============================================================================
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ScreenerCoin {
@@ -250,11 +349,9 @@ pub struct ScreenerCoin {
     pub high_24h: f64,
     pub low_24h: f64,
     pub spread_pct: f64,
-    /// Kurva mini grafik (7 titik) berbasis harga riil Indodax (7h, 24j, low, high, last)
     pub sparkline: Vec<f64>,
 }
 
-/// Rekomendasi koin "Saran Buy Hari Ini" real-time lengkap dengan target TP & SL.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DailyBuyPick {
@@ -278,12 +375,59 @@ pub struct DailyBuyPick {
     pub sparkline: Vec<f64>,
 }
 
-/// Respons lengkap endpoint `GET /api/screener` (semua koin IDR Indodax + saran buy harian).
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ScreenerResponse {
     pub coins: Vec<ScreenerCoin>,
     pub daily_picks: Vec<DailyBuyPick>,
     pub total_coins: usize,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NewsItem {
+    pub id: String,
+    pub title: String,
+    pub summary: String,
+    pub link: String,
+    pub source: String,
+    pub published_at: String,
+    pub sentiment: String, // "bullish" | "bearish" | "neutral"
+    pub sentiment_label: String,
+    pub mentioned_coins: Vec<String>, // misal ["BTC", "SOL"]
+    pub primary_pair: Option<String>, // misal Some("solidr")
+}
+
+/// Calling koin otomatis dari berita hari ini (koin dengan katalis berita positif/aktif).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NewsCoinCall {
+    pub pair: String,
+    pub symbol: String,
+    pub base_asset: String,
+    pub mentions: usize,
+    pub bullish_count: usize,
+    pub bearish_count: usize,
+    pub call_type: String, // "POTENSI NAIK" | "PANTAU KETAT" | "WASPADA"
+    pub headline: String,
+    pub source: String,
+    pub link: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FearGreedData {
+    pub value: u8,
+    pub classification: String,
+    pub label_id: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NewsResponse {
+    pub fear_greed: Option<FearGreedData>,
+    pub coin_calls: Vec<NewsCoinCall>,
+    pub articles: Vec<NewsItem>,
     pub updated_at: i64,
 }

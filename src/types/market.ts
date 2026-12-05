@@ -3,10 +3,9 @@
  */
 
 export type TimeframeOption = '1' | '3' | '5';
-
 export type RsiZone = 'oversold' | 'overbought' | 'neutral';
-
 export type ActivityLevel = 'quiet' | 'normal' | 'busy';
+export type IndicatorBias = 'bullish' | 'bearish' | 'neutral';
 
 export interface CandlePoint {
   time: number;
@@ -27,6 +26,90 @@ export interface RsiSnapshot {
   signal: string;
   zone: RsiZone;
   series: IndicatorPoint[];
+}
+
+export interface MacdSnapshot {
+  macdLine: number;
+  signalLine: number;
+  histogram: number;
+  trend: IndicatorBias;
+  signal: string;
+}
+
+export interface BollingerSnapshot {
+  upper: number;
+  middle: number;
+  lower: number;
+  bandwidthPct: number;
+  percentB: number;
+  status: string;
+}
+
+export interface StochRsiSnapshot {
+  k: number;
+  d: number;
+  zone: RsiZone;
+  signal: string;
+}
+
+export interface VwapSnapshot {
+  value: number;
+  diffPct: number;
+  position: 'above' | 'below';
+  signal: string;
+}
+
+export interface VolumeAnalysis {
+  latestVolume: number;
+  avgVolume20: number;
+  rvol: number;
+  status: string;
+}
+
+export interface PivotLevels {
+  pivot: number;
+  s1: number;
+  s2: number;
+  r1: number;
+  r2: number;
+}
+
+export interface IndicatorCheck {
+  name: string;
+  valueText: string;
+  bias: IndicatorBias;
+  explanation: string;
+}
+
+export interface EntryZone {
+  label: string;
+  price: number;
+  allocationPct: number;
+  note: string;
+}
+
+export interface DeepAnalysis {
+  confluenceScore: number;
+  confluenceLabel: string;
+  ema50Value: number | null;
+  atrValue: number;
+  atrPct: number;
+  macd: MacdSnapshot | null;
+  bollinger: BollingerSnapshot | null;
+  stochRsi: StochRsiSnapshot | null;
+  vwap: VwapSnapshot | null;
+  volume: VolumeAnalysis;
+  pivots: PivotLevels;
+  checks: IndicatorCheck[];
+  entryZones: EntryZone[];
+  tp1Price: number;
+  tp1Pct: number;
+  tp2Price: number;
+  tp2Pct: number;
+  slPrice: number;
+  slPct: number;
+  riskReward: number;
+  strategySteps: string[];
 }
 
 export interface PriceWall {
@@ -76,10 +159,12 @@ export interface MarketResponse {
   candles: CandlePoint[];
   ema9: IndicatorPoint[];
   ema21: IndicatorPoint[];
+  ema50?: IndicatorPoint[];
   rsi: RsiSnapshot;
   orderbook: OrderbookAnalysis;
   activity: MarketActivity;
   tradePlan?: TradePlan;
+  deepAnalysis?: DeepAnalysis;
   updatedAt: number;
 }
 
@@ -125,6 +210,45 @@ export interface ScreenerResponse {
   updatedAt: number;
 }
 
+export interface NewsItem {
+  id: string;
+  title: string;
+  summary: string;
+  link: string;
+  source: string;
+  publishedAt: string;
+  sentiment: IndicatorBias;
+  sentimentLabel: string;
+  mentionedCoins: string[];
+  primaryPair: string | null;
+}
+
+export interface NewsCoinCall {
+  pair: string;
+  symbol: string;
+  baseAsset: string;
+  mentions: number;
+  bullishCount: number;
+  bearishCount: number;
+  callType: string;
+  headline: string;
+  source: string;
+  link: string;
+}
+
+export interface FearGreedData {
+  value: number;
+  classification: string;
+  labelId: string;
+}
+
+export interface NewsResponse {
+  fearGreed: FearGreedData | null;
+  coinCalls: NewsCoinCall[];
+  articles: NewsItem[];
+  updatedAt: number;
+}
+
 export interface CoinOption {
   pair: string;
   symbol: string;
@@ -132,9 +256,6 @@ export interface CoinOption {
   name: string;
 }
 
-/**
- * Daftar fallback awal sebelum seluruh 400+ koin Indodax selesai dimuat dari `/api/screener`.
- */
 export const SUPPORTED_COINS: CoinOption[] = [
   { pair: 'btcidr', symbol: 'BTC/IDR', baseAsset: 'BTC', name: 'Bitcoin' },
   { pair: 'solidr', symbol: 'SOL/IDR', baseAsset: 'SOL', name: 'Solana' },

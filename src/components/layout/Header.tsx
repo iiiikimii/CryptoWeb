@@ -126,11 +126,13 @@ export const Header: React.FC<HeaderProps> = ({
   return (
     <header className="sticky top-0 z-40 border-b border-white/[0.06] bg-[#0B0E14]/90 backdrop-blur-xl">
       <div className="max-w-[1480px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3 sm:gap-5">
-        {/* Kiri: Brand Minimalis */}
+        {/* Kiri: Logo Pengguna (public/images/logo.jpg) + Brand */}
         <div className="flex items-center gap-2.5 shrink-0">
-          <div className="w-8 h-8 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center">
-            <span className="w-2.5 h-2.5 rounded-full bg-emerald-400" />
-          </div>
+          <img
+            src="/images/logo.jpg"
+            alt="Logo IndodaxPulse"
+            className="w-9 h-9 rounded-xl object-cover ring-1 ring-white/15 shadow-md shrink-0"
+          />
           <div className="leading-tight hidden sm:block">
             <div className="text-sm font-extrabold tracking-tight text-white">
               Indodax<span className="text-emerald-400">Pulse</span>

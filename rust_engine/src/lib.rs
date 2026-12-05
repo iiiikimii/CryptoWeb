@@ -6,9 +6,10 @@
 pub mod indicators;
 pub mod indodax_client;
 pub mod models;
+pub mod news;
 pub mod orderbook;
 
-use crate::indicators::{calculate_ema, calculate_rsi_wilder};
+use crate::indicators::{build_deep_analysis, calculate_ema, calculate_rsi_wilder};
 use crate::indodax_client::{ClientError, IndodaxClient};
 use crate::models::{
     parse_value_to_f64, CandlePoint, DailyBuyPick, MarketResponse, OrderbookAnalysis, ScreenerCoin,
@@ -233,6 +234,7 @@ pub async fn build_market_response(
 
     let ema9 = calculate_ema(&candles, 9);
     let ema21 = calculate_ema(&candles, 21);
+    let ema50 = calculate_ema(&candles, 50);
     let rsi = calculate_rsi_wilder(&candles, 14);
 
     let now_ts = IndodaxClient::now_unix_secs();
@@ -257,6 +259,18 @@ pub async fn build_market_response(
     let volume_24h_idr = ticker.map(|t| t.vol_idr).unwrap_or(0.0);
 
     let trade_plan = build_active_trade_plan(last_price, &candles, &orderbook);
+    let deep_analysis = build_deep_analysis(
+        last_price,
+        high_24h,
+        low_24h,
+        &candles,
+        &ema9,
+        &ema21,
+        &ema50,
+        &rsi,
+        &orderbook,
+        &activity,
+    );
 
     Ok(MarketResponse {
         pair: pair_lower,
@@ -270,10 +284,12 @@ pub async fn build_market_response(
         candles,
         ema9,
         ema21,
+        ema50,
         rsi,
         orderbook,
         activity,
         trade_plan,
+        deep_analysis,
         updated_at: now_ts,
     })
 }
