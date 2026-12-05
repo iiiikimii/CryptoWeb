@@ -1,12 +1,12 @@
 /**
- * Grafik Candlestick real-time (100% data Indodax) dengan keterangan lengkap semua garis
- * agar trader pemula mudah membaca dan menganalisis:
+ * Grafik Candlestick real-time (100% data Indodax) dengan **RSI(14) terintegrasi langsung
+ * di dalam chart** (sub-pane bawah sejajar persis dengan setiap candle) + keterangan lengkap:
  * - Candle Hijau (Naik) & Merah (Turun)
  * - Garis Biru Penuh: EMA 9 (Tren Cepat)
  * - Garis Oranye Penuh: EMA 21 (Tren Menengah)
  * - Garis Ungu Putus-Putus: EMA 50 (Tren Utama)
- * - Garis Putus-Putus Horizontal: Harga Live Sekarang
- * - Garis Target TP (Hijau) & Stop Loss SL (Merah) yang bisa diaktifkan/matikan
+ * - Garis Pink/Magenta (Bagian Bawah Chart): RSI (14) skala 0–100 + batas 70 (Merah) & 30 (Hijau)
+ * - Garis Putus-Putus TP (Hijau) & SL (Merah) yang bisa diaktifkan/matikan
  */
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
@@ -38,6 +38,8 @@ interface PriceChartProps {
   ema9: IndicatorPoint[];
   ema21: IndicatorPoint[];
   ema50?: IndicatorPoint[];
+  rsiSeries?: IndicatorPoint[];
+  rsiValue?: number | null;
   lastPrice: number;
   tradePlan?: TradePlan;
   isLoading: boolean;
@@ -58,6 +60,8 @@ export const PriceChart: React.FC<PriceChartProps> = ({
   ema9,
   ema21,
   ema50 = [],
+  rsiSeries = [],
+  rsiValue = null,
   lastPrice,
   tradePlan,
   isLoading,
@@ -68,6 +72,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
   const ema9SeriesRef = useRef<ISeriesApi<'Line'> | null>(null);
   const ema21SeriesRef = useRef<ISeriesApi<'Line'> | null>(null);
   const ema50SeriesRef = useRef<ISeriesApi<'Line'> | null>(null);
+  const rsiLineSeriesRef = useRef<ISeriesApi<'Line'> | null>(null);
   const tpLineRef = useRef<IPriceLine | null>(null);
   const slLineRef = useRef<IPriceLine | null>(null);
   const lastFittedKeyRef = useRef<string>('');
@@ -75,6 +80,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
   const [showEma9, setShowEma9] = useState(true);
   const [showEma21, setShowEma21] = useState(true);
   const [showEma50, setShowEma50] = useState(true);
+  const [showRsi, setShowRsi] = useState(true);
   const [showTpSl, setShowTpSl] = useState(true);
 
   useEffect(() => {
@@ -111,7 +117,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
       rightPriceScale: {
         borderColor: '#1E2430',
         minimumWidth: 84,
-        scaleMargins: { top: 0.12, bottom: 0.12 },
+        scaleMargins: { top: 0.06, bottom: 0.28 },
       },
       timeScale: {
         borderColor: '#1E2430',
@@ -133,9 +139,10 @@ export const PriceChart: React.FC<PriceChartProps> = ({
         pinch: true,
       },
       width: container.clientWidth,
-      height: container.clientHeight || 390,
+      height: container.clientHeight || 460,
     });
 
+    // 1. Seri Candlestick utama (bagian atas chart 72%)
     const candleSeries = chart.addCandlestickSeries({
       upColor: '#10B981',
       downColor: '#F43F5E',
@@ -145,6 +152,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
       wickDownColor: '#F43F5E',
     });
 
+    // 2. Garis EMA 9 (Biru Langit)
     const ema9Series = chart.addLineSeries({
       color: '#38BDF8',
       lineWidth: 2,
@@ -153,6 +161,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
       crosshairMarkerVisible: true,
     });
 
+    // 3. Garis EMA 21 (Oranye)
     const ema21Series = chart.addLineSeries({
       color: '#F59E0B',
       lineWidth: 2,
@@ -161,6 +170,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
       crosshairMarkerVisible: true,
     });
 
+    // 4. Garis EMA 50 (Ungu putus-putus)
     const ema50Series = chart.addLineSeries({
       color: '#A855F7',
       lineWidth: 1,
@@ -170,11 +180,50 @@ export const PriceChart: React.FC<PriceChartProps> = ({
       crosshairMarkerVisible: true,
     });
 
+    // 5. Garis RSI(14) terintegrasi di bagian bawah chart (Pink/Magenta, skala terkunci 0–100)
+    const rsiLineSeries = chart.addLineSeries({
+      priceScaleId: 'rsi',
+      color: '#EC4899',
+      lineWidth: 2,
+      priceLineVisible: false,
+      lastValueVisible: false,
+      crosshairMarkerVisible: true,
+      priceFormat: { type: 'price', precision: 1, minMove: 0.1 },
+      autoscaleInfoProvider: () => ({
+        priceRange: { minValue: 0, maxValue: 100 },
+      }),
+    });
+
+    chart.priceScale('rsi').applyOptions({
+      scaleMargins: { top: 0.78, bottom: 0.02 },
+      borderVisible: false,
+      visible: false,
+    });
+
+    // Garis batas Overbought (70 - Merah) & Oversold (30 - Hijau) di dalam sub-pane RSI
+    rsiLineSeries.createPriceLine({
+      price: 70,
+      color: 'rgba(244, 63, 94, 0.55)',
+      lineWidth: 1,
+      lineStyle: LineStyle.Dashed,
+      axisLabelVisible: false,
+      title: 'RSI 70 (Overbought)',
+    });
+    rsiLineSeries.createPriceLine({
+      price: 30,
+      color: 'rgba(16, 185, 129, 0.55)',
+      lineWidth: 1,
+      lineStyle: LineStyle.Dashed,
+      axisLabelVisible: false,
+      title: 'RSI 30 (Oversold)',
+    });
+
     chartRef.current = chart;
     candleSeriesRef.current = candleSeries;
     ema9SeriesRef.current = ema9Series;
     ema21SeriesRef.current = ema21Series;
     ema50SeriesRef.current = ema50Series;
+    rsiLineSeriesRef.current = rsiLineSeries;
 
     const resizeObserver = new ResizeObserver((entries) => {
       for (const entry of entries) {
@@ -194,25 +243,42 @@ export const PriceChart: React.FC<PriceChartProps> = ({
       ema9SeriesRef.current = null;
       ema21SeriesRef.current = null;
       ema50SeriesRef.current = null;
+      rsiLineSeriesRef.current = null;
       tpLineRef.current = null;
       slLineRef.current = null;
     };
   }, []);
 
-  // Sinkronkan data candlestick & garis EMA 9, 21, 50
+  // Sinkronkan candlestick, EMA 9/21/50, dan RSI(14) di dalam chart
   useEffect(() => {
     const candleSeries = candleSeriesRef.current;
     const ema9Series = ema9SeriesRef.current;
     const ema21Series = ema21SeriesRef.current;
     const ema50Series = ema50SeriesRef.current;
+    const rsiLineSeries = rsiLineSeriesRef.current;
     const chart = chartRef.current;
-    if (!candleSeries || !ema9Series || !ema21Series || !ema50Series || !chart) return;
+    if (
+      !candleSeries ||
+      !ema9Series ||
+      !ema21Series ||
+      !ema50Series ||
+      !rsiLineSeries ||
+      !chart
+    ) {
+      return;
+    }
+
+    // Sesuaikan ruang margin bawah candlestick otomatis saat RSI diaktifkan/dimatikan
+    chart.priceScale('right').applyOptions({
+      scaleMargins: showRsi ? { top: 0.06, bottom: 0.28 } : { top: 0.08, bottom: 0.1 },
+    });
 
     if (candles.length === 0) {
       candleSeries.setData([]);
       ema9Series.setData([]);
       ema21Series.setData([]);
       ema50Series.setData([]);
+      rsiLineSeries.setData([]);
       return;
     }
 
@@ -224,6 +290,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
     ema9Series.applyOptions({ priceFormat, visible: showEma9 });
     ema21Series.applyOptions({ priceFormat, visible: showEma21 });
     ema50Series.applyOptions({ priceFormat, visible: showEma50 });
+    rsiLineSeries.applyOptions({ visible: showRsi });
 
     const WIB_OFFSET_SECS = 7 * 3600;
 
@@ -258,6 +325,13 @@ export const PriceChart: React.FC<PriceChartProps> = ({
       }))
     );
 
+    rsiLineSeries.setData(
+      rsiSeries.map((pt) => ({
+        time: (pt.time + WIB_OFFSET_SECS) as UTCTimestamp,
+        value: pt.value,
+      }))
+    );
+
     const currentKey = `${pair}:${timeframe}`;
     if (lastFittedKeyRef.current !== currentKey) {
       chart.timeScale().fitContent();
@@ -270,10 +344,12 @@ export const PriceChart: React.FC<PriceChartProps> = ({
     ema9,
     ema21,
     ema50,
+    rsiSeries,
     lastPrice,
     showEma9,
     showEma21,
     showEma50,
+    showRsi,
   ]);
 
   // Sinkronkan garis bantu horizontal Target TP (Hijau) & Stop Loss SL (Merah)
@@ -362,9 +438,16 @@ export const PriceChart: React.FC<PriceChartProps> = ({
                   : '-'}
               </span>
             </span>
+            <span className="inline-flex items-center gap-1.5 text-pink-400">
+              <span className="w-3 h-0.5 bg-pink-500 rounded-full" />
+              RSI 14:{' '}
+              <span className="text-zinc-200">
+                {rsiValue !== null ? rsiValue.toFixed(1) : '-'}
+              </span>
+            </span>
             <InfoTooltip
-              title="Cara Membaca 3 Garis EMA"
-              description="Jika garis Biru (EMA 9) berada di atas Oranye (EMA 21) dan Ungu (EMA 50), artinya tren sedang naik kuat. Jika Biru di bawah Oranye & Ungu, tren sedang turun."
+              title="Cara Membaca EMA & RSI di Chart"
+              description="Bagian atas adalah Candlestick + 3 garis EMA (Biru, Oranye, Ungu). Bagian bawah chart adalah garis Pink RSI(14) sejajar setiap candle — di bawah 30 berarti murah (Oversold), di atas 70 berarti mahal (Overbought)."
               align="left"
             />
           </div>
@@ -392,9 +475,25 @@ export const PriceChart: React.FC<PriceChartProps> = ({
         </div>
       </div>
 
-      {/* Kanvas Candlestick */}
-      <div className="relative w-full h-[320px] sm:h-[390px] lg:h-[430px] overflow-hidden">
+      {/* Kanvas Candlestick + Sub-Pane RSI(14) Terintegrasi */}
+      <div className="relative w-full h-[390px] sm:h-[450px] lg:h-[500px] overflow-hidden">
         <div ref={containerRef} className="w-full h-full" />
+
+        {/* Garis Pemisah Visual & Label Area RSI(14) di Dalam Chart */}
+        {showRsi && candles.length > 0 && (
+          <div
+            className="pointer-events-none absolute inset-x-0 border-t border-white/[0.07] px-3 pt-1 flex items-center justify-between text-[10px] font-mono"
+            style={{ top: '75%' }}
+          >
+            <span className="inline-flex items-center gap-1.5 bg-[#12161F]/90 px-2 py-0.5 rounded text-pink-400 font-semibold">
+              <span className="w-2.5 h-0.5 bg-pink-500 rounded-full" />
+              RSI (14): {rsiValue !== null ? rsiValue.toFixed(1) : '--'}
+            </span>
+            <span className="bg-[#12161F]/80 px-1.5 py-0.5 rounded text-zinc-500 mr-20 hidden sm:inline">
+              Merah 70 (Mahal) · Hijau 30 (Murah)
+            </span>
+          </div>
+        )}
 
         {isLoading && candles.length === 0 && (
           <div className="absolute inset-0 bg-[#12161F]/85 flex flex-col items-center justify-center gap-2 text-zinc-400 text-xs">
@@ -416,7 +515,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
         )}
       </div>
 
-      {/* Keterangan Lengkap Semua Garis pada Chart (Ramah Pemula & Bisa Klik Show/Hide) */}
+      {/* Keterangan Lengkap Semua Garis pada Chart (Klik untuk Tampil/Sembunyi) */}
       <div className="px-4 sm:px-5 py-3 border-t border-white/[0.06] bg-[#0E121A] rounded-b-2xl space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
@@ -444,7 +543,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
             <div>
               <div className="font-semibold text-sky-400">Garis Biru — EMA 9 (Tren Cepat)</div>
               <div className="text-[10px] text-zinc-400">
-                Rata-rata 9 candle terakhir, paling cepat bereaksi terhadap perubahan harga.
+                Rata-rata 9 candle terakhir, paling cepat bereaksi terhadap harga.
               </div>
             </div>
           </button>
@@ -463,7 +562,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
             <div>
               <div className="font-semibold text-amber-400">Garis Oranye — EMA 21 (Menengah)</div>
               <div className="text-[10px] text-zinc-400">
-                Penunjuk tren menengah; jika Biru memotong ke atas Oranye = sinyal awal naik.
+                Jika Biru memotong ke atas Oranye = tanda awal momentum naik.
               </div>
             </div>
           </button>
@@ -484,7 +583,28 @@ export const PriceChart: React.FC<PriceChartProps> = ({
                 Garis Ungu Putus² — EMA 50 (Utama)
               </div>
               <div className="text-[10px] text-zinc-400">
-                Penunjuk arah tren besar. Harga di atas Ungu = dominasi tren naik.
+                Arah tren besar. Harga di atas Ungu = dominasi tren naik.
+              </div>
+            </div>
+          </button>
+
+          {/* Garis RSI (14) di Bawah Chart */}
+          <button
+            type="button"
+            onClick={() => setShowRsi((v) => !v)}
+            className={`text-left rounded-lg border px-2.5 py-2 flex items-start gap-2 transition-colors ${
+              showRsi
+                ? 'bg-[#131823] border-pink-500/35 text-zinc-200'
+                : 'bg-[#0B0E14] border-white/[0.05] text-zinc-500 opacity-60'
+            }`}
+          >
+            <span className="w-4 h-0.5 bg-pink-500 rounded-full mt-2 shrink-0" />
+            <div>
+              <div className="font-semibold text-pink-400">
+                Garis Pink (Bawah) — RSI (14)
+              </div>
+              <div className="text-[10px] text-zinc-400">
+                Sejajar candle: di bawah garis hijau (30) = Murah/Oversold; di atas merah (70) = Mahal/Overbought.
               </div>
             </div>
           </button>
@@ -514,20 +634,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
             </div>
           </button>
 
-          {/* Garis Harga Live */}
-          <div className="rounded-lg border border-white/[0.05] bg-[#131823]/70 px-2.5 py-2 flex items-start gap-2">
-            <span className="w-4 border-t border-dotted border-rose-400 mt-2 shrink-0" />
-            <div>
-              <div className="font-semibold text-zinc-200">
-                Garis Mendatar ke Angka Kanan
-              </div>
-              <div className="text-[10px] text-zinc-400">
-                Posisi Harga Live Indodax saat ini (hijau bila candle naik, merah bila turun).
-              </div>
-            </div>
-          </div>
-
-          {/* Batang Candle Hijau & Merah */}
+          {/* Candle & Garis Harga Live */}
           <div className="rounded-lg border border-white/[0.05] bg-[#131823]/70 px-2.5 py-2 flex items-start gap-2">
             <div className="flex items-center gap-0.5 mt-1 shrink-0">
               <span className="w-1.5 h-3.5 rounded-sm bg-emerald-500" />
@@ -535,11 +642,11 @@ export const PriceChart: React.FC<PriceChartProps> = ({
             </div>
             <div>
               <div className="font-semibold text-zinc-200">
-                Candle <span className="text-emerald-400">Hijau</span> &amp;{' '}
-                <span className="text-rose-400">Merah</span>
+                Candle <span className="text-emerald-400">Hijau</span>/
+                <span className="text-rose-400">Merah</span> &amp; Harga Live
               </div>
               <div className="text-[10px] text-zinc-400">
-                Hijau = harga tutup lebih tinggi dari buka; Merah = harga turun; garis tipis = ekor High/Low.
+                Hijau = naik, Merah = turun, garis putus mendatar ke angka kanan = harga live saat ini.
               </div>
             </div>
           </div>

@@ -225,7 +225,7 @@ export const RsiPanel: React.FC<RsiPanelProps> = ({ rsi }) => {
           </span>
         </div>
         <span className="text-[10px] text-zinc-500">
-          Di grafik candlestick atas: EMA 9 (Biru) · EMA 21 (Oranye) · EMA 50 (Ungu putus-putus)
+          Di dalam chart utama: garis Pink = RSI(14) · Biru = EMA 9 · Oranye = EMA 21 · Ungu = EMA 50
         </span>
       </div>
     </section>

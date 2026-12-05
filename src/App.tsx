@@ -283,6 +283,8 @@ export const App: React.FC = () => {
                   ema9={market?.ema9 ?? []}
                   ema21={market?.ema21 ?? []}
                   ema50={market?.ema50 ?? []}
+                  rsiSeries={market?.rsi.series ?? []}
+                  rsiValue={market?.rsi.value ?? null}
                   lastPrice={market?.lastPrice ?? 0}
                   tradePlan={market?.tradePlan}
                   isLoading={isLoadingMarket}

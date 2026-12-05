@@ -37,6 +37,8 @@ Banyak pemula bingung membedakan garis di grafik harga dengan garis RSI. Berikut
 | **EMA 9** | **Biru Langit** (garis penuh) | Penunjuk tren **sangat cepat** (9 candle terakhir). Jika harga & EMA 9 berada di atas EMA 21, momentum jangka pendek sedang naik. |
 | **EMA 21** | **Oranye / Kuning Tua** (garis penuh) | Penunjuk tren **menengah** (21 candle). Sering menjadi area pantulan sehat (*pullback*) saat tren naik. |
 | **EMA 50** | **Ungu** (garis putus-putus) | Penunjuk **arah tren utama**. Jika **EMA 9 > EMA 21 > EMA 50** (tersusun rapi dari atas ke bawah), tren naik sedang sangat kuat (*Bullish Stack*). |
+| **RSI (14)** | **Pink / Magenta** (di bagian bawah chart) | Terintegrasi langsung di area bawah grafik candlestick (sejajar vertikal dengan setiap candle, skala 0–100) dengan garis batas putus-putus **Hijau 30 (Murah/Oversold)** dan **Merah 70 (Mahal/Overbought)**. |
+| **TP & SL** | **Hijau & Merah** (garis putus-putus mendatar) | Patokan visual batas atas **Target Profit (TP)** dan batas bawah **Stop Loss (SL)** real-time. |
 | **Candle Hijau / Merah** | **Hijau** = Naik, **Merah** = Turun | Pergerakan harga pembukaan, tertinggi, terendah, dan penutupan tiap 1m / 3m / 5m. |
 
 ### B. Garis di Panel RSI(14) (Panel Terpisah Tepat di Bawah Grafik)
