@@ -47,7 +47,7 @@ impl IndodaxClient {
                     .pool_max_idle_per_host(8)
                     .user_agent("Mozilla/5.0 (compatible; IndodaxPulse/1.0)")
                     .build()
-                    .expect("HTTP client initialization failed")
+                    .unwrap_or_else(|_| Client::new())
             })
             .clone();
 
@@ -104,14 +104,25 @@ impl IndodaxClient {
 
             let mut candles: Vec<CandlePoint> = rows
                 .into_iter()
-                .filter(|r| r.time > 0 && r.close > 0.0)
+                .filter(|r| {
+                    r.time > 0
+                        && r.open.is_finite()
+                        && r.high.is_finite()
+                        && r.low.is_finite()
+                        && r.close.is_finite()
+                        && r.volume.is_finite()
+                        && r.open > 0.0
+                        && r.high > 0.0
+                        && r.low > 0.0
+                        && r.close > 0.0
+                })
                 .map(|r| CandlePoint {
                     time: r.time,
                     open: r.open,
                     high: r.high,
                     low: r.low,
                     close: r.close,
-                    volume: r.volume,
+                    volume: r.volume.max(0.0),
                 })
                 .collect();
 

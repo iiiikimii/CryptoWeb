@@ -17,13 +17,24 @@ const DEFAULT_FAVORITES: string[] = [
   'pepeidr',
 ];
 
+const VALID_PAIR_REGEX = /^[a-z0-9]{4,20}$/;
+const MAX_FAVORITES = 30;
+
+function isValidIndodaxPair(pair: unknown): pair is string {
+  return typeof pair === 'string' && VALID_PAIR_REGEX.test(pair) && pair.endsWith('idr');
+}
+
 function loadFavorites(): string[] {
   try {
     const raw = window.localStorage.getItem(FAVORITES_STORAGE_KEY);
     if (!raw) return DEFAULT_FAVORITES;
     const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed) && parsed.every((item) => typeof item === 'string')) {
-      return parsed;
+    if (Array.isArray(parsed)) {
+      const sanitized = Array.from(new Set(parsed.filter(isValidIndodaxPair))).slice(
+        0,
+        MAX_FAVORITES
+      );
+      return sanitized.length > 0 ? sanitized : DEFAULT_FAVORITES;
     }
     return DEFAULT_FAVORITES;
   } catch {
@@ -43,8 +54,12 @@ export function useFavorites() {
   }, [favorites]);
 
   const toggleFavorite = useCallback((pair: string) => {
+    const normalized = pair.trim().toLowerCase();
+    if (!isValidIndodaxPair(normalized)) return;
     setFavorites((prev) =>
-      prev.includes(pair) ? prev.filter((p) => p !== pair) : [pair, ...prev]
+      prev.includes(normalized)
+        ? prev.filter((p) => p !== normalized)
+        : [normalized, ...prev].slice(0, MAX_FAVORITES)
     );
   }, []);
 

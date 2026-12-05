@@ -1,6 +1,6 @@
 //! Entrypoint Vercel Serverless Function untuk `GET /api/market?pair=solidr&tf=1`.
-//! Sesuai prinsip Clean Architecture, file ini hanya bertugas menangani HTTP Request/Response,
-//! sementara seluruh logika bisnis & kalkulasi berada di library `rust_engine`.
+//! Keamanan: hanya menerima method GET/HEAD, sanitasi query ketat di `rust_engine`,
+//! tanpa wildcard CORS, dan tidak membocorkan detail error internal ke publik.
 
 use rust_engine::{build_market_response, parse_query_params};
 use serde_json::json;
@@ -13,38 +13,44 @@ async fn main() -> Result<(), Error> {
 }
 
 async fn handler(req: Request) -> Result<Response<ResponseBody>, Error> {
-    // 1. Baca query parameter `?pair=solidr&tf=1` dari URI request
+    let method = req.method().as_str();
+    if method != "GET" && method != "HEAD" {
+        let body = json!({ "error": "Method tidak diizinkan" }).to_string();
+        return Ok(Response::builder()
+            .status(405)
+            .header("Allow", "GET, HEAD")
+            .header("Content-Type", "application/json; charset=utf-8")
+            .header("X-Content-Type-Options", "nosniff")
+            .header("Cache-Control", "no-store")
+            .body(ResponseBody::from(body))?);
+    }
+
     let params = parse_query_params(req.uri().query());
     let pair = params.get("pair").map(String::as_str);
     let tf = params.get("tf").map(String::as_str);
 
-    // 2. Delegasikan seluruh penarikan data & kalkulasi ke `rust_engine`
     match build_market_response(pair, tf).await {
         Ok(payload) => {
             let body = serde_json::to_string(&payload)?;
-            let response = Response::builder()
+            Ok(Response::builder()
                 .status(200)
                 .header("Content-Type", "application/json; charset=utf-8")
-                // Cache CDN Vercel 2 detik + SWR 6 detik -> respon instan & kebal rate-limit Indodax
+                .header("X-Content-Type-Options", "nosniff")
                 .header("Cache-Control", "s-maxage=2, stale-while-revalidate=6")
-                .header("Access-Control-Allow-Origin", "*")
-                .body(ResponseBody::from(body))?;
-            Ok(response)
+                .body(ResponseBody::from(body))?)
         }
-        Err(err) => {
+        Err(_) => {
             let body = json!({
-                "error": "Gagal mengambil data pasar dari Indodax",
-                "detail": err.to_string()
+                "error": "Data pasar Indodax sedang sibuk, silakan coba beberapa saat lagi"
             })
             .to_string();
 
-            let response = Response::builder()
+            Ok(Response::builder()
                 .status(502)
                 .header("Content-Type", "application/json; charset=utf-8")
+                .header("X-Content-Type-Options", "nosniff")
                 .header("Cache-Control", "no-store")
-                .header("Access-Control-Allow-Origin", "*")
-                .body(ResponseBody::from(body))?;
-            Ok(response)
+                .body(ResponseBody::from(body))?)
         }
     }
 }

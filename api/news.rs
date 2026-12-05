@@ -1,6 +1,5 @@
 //! Entrypoint Vercel Serverless Function untuk `GET /api/news`.
-//! Mengembalikan berita crypto real-time (Cointelegraph, Decrypt, CryptoNews),
-//! indeks Fear & Greed global, serta "Calling Koin dari Berita Hari Ini".
+//! Mengembalikan berita resmi Indodax (Berita, Market Signal, Academy) + Sentimen Pasar Indodax.
 
 use rust_engine::news::build_news_response;
 use serde_json::json;
@@ -12,33 +11,41 @@ async fn main() -> Result<(), Error> {
     run(service).await
 }
 
-async fn handler(_req: Request) -> Result<Response<ResponseBody>, Error> {
+async fn handler(req: Request) -> Result<Response<ResponseBody>, Error> {
+    let method = req.method().as_str();
+    if method != "GET" && method != "HEAD" {
+        let body = json!({ "error": "Method tidak diizinkan" }).to_string();
+        return Ok(Response::builder()
+            .status(405)
+            .header("Allow", "GET, HEAD")
+            .header("Content-Type", "application/json; charset=utf-8")
+            .header("X-Content-Type-Options", "nosniff")
+            .header("Cache-Control", "no-store")
+            .body(ResponseBody::from(body))?);
+    }
+
     match build_news_response().await {
         Ok(payload) => {
             let body = serde_json::to_string(&payload)?;
-            let response = Response::builder()
+            Ok(Response::builder()
                 .status(200)
                 .header("Content-Type", "application/json; charset=utf-8")
-                // Cache CDN 30 detik + SWR 60 detik agar berita selalu segar & bebas timeout
+                .header("X-Content-Type-Options", "nosniff")
                 .header("Cache-Control", "s-maxage=30, stale-while-revalidate=60")
-                .header("Access-Control-Allow-Origin", "*")
-                .body(ResponseBody::from(body))?;
-            Ok(response)
+                .body(ResponseBody::from(body))?)
         }
-        Err(err) => {
+        Err(_) => {
             let body = json!({
-                "error": "Gagal memuat berita crypto real-time",
-                "detail": err.to_string()
+                "error": "Berita Indodax sedang sibuk, silakan coba beberapa saat lagi"
             })
             .to_string();
 
-            let response = Response::builder()
+            Ok(Response::builder()
                 .status(502)
                 .header("Content-Type", "application/json; charset=utf-8")
+                .header("X-Content-Type-Options", "nosniff")
                 .header("Cache-Control", "no-store")
-                .header("Access-Control-Allow-Origin", "*")
-                .body(ResponseBody::from(body))?;
-            Ok(response)
+                .body(ResponseBody::from(body))?)
         }
     }
 }

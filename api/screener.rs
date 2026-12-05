@@ -1,5 +1,5 @@
 //! Entrypoint Vercel Serverless Function untuk `GET /api/screener`.
-//! Mengembalikan ringkasan live 12 koin IDR paling likuid di Indodax untuk tabel Radar Koin Aktif.
+//! Mengembalikan seluruh pasar IDR Indodax + Top 6 Saran Buy Harian secara aman.
 
 use rust_engine::build_screener_response;
 use serde_json::json;
@@ -11,33 +11,41 @@ async fn main() -> Result<(), Error> {
     run(service).await
 }
 
-async fn handler(_req: Request) -> Result<Response<ResponseBody>, Error> {
+async fn handler(req: Request) -> Result<Response<ResponseBody>, Error> {
+    let method = req.method().as_str();
+    if method != "GET" && method != "HEAD" {
+        let body = json!({ "error": "Method tidak diizinkan" }).to_string();
+        return Ok(Response::builder()
+            .status(405)
+            .header("Allow", "GET, HEAD")
+            .header("Content-Type", "application/json; charset=utf-8")
+            .header("X-Content-Type-Options", "nosniff")
+            .header("Cache-Control", "no-store")
+            .body(ResponseBody::from(body))?);
+    }
+
     match build_screener_response().await {
         Ok(payload) => {
             let body = serde_json::to_string(&payload)?;
-            let response = Response::builder()
+            Ok(Response::builder()
                 .status(200)
                 .header("Content-Type", "application/json; charset=utf-8")
-                // Cache CDN Vercel 4 detik + SWR 10 detik -> cepat & aman dari rate-limit Indodax
+                .header("X-Content-Type-Options", "nosniff")
                 .header("Cache-Control", "s-maxage=4, stale-while-revalidate=10")
-                .header("Access-Control-Allow-Origin", "*")
-                .body(ResponseBody::from(body))?;
-            Ok(response)
+                .body(ResponseBody::from(body))?)
         }
-        Err(err) => {
+        Err(_) => {
             let body = json!({
-                "error": "Gagal mengambil data screener dari Indodax",
-                "detail": err.to_string()
+                "error": "Daftar pasar Indodax sedang sibuk, silakan coba beberapa saat lagi"
             })
             .to_string();
 
-            let response = Response::builder()
+            Ok(Response::builder()
                 .status(502)
                 .header("Content-Type", "application/json; charset=utf-8")
+                .header("X-Content-Type-Options", "nosniff")
                 .header("Cache-Control", "no-store")
-                .header("Access-Control-Allow-Origin", "*")
-                .body(ResponseBody::from(body))?;
-            Ok(response)
+                .body(ResponseBody::from(body))?)
         }
     }
 }

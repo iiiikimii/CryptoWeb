@@ -31,13 +31,23 @@ const EXCLUDED_DAILY_PICK_BASES: &[&str] = &[
     "rlusd", "eur", "eurs", "xaut", "paxg", "gusd",
 ];
 
-/// Mengurai query string sederhana (misal: `"pair=solidr&tf=1"`) menjadi `HashMap`.
+/// Mengurai query string sederhana dengan batas panjang (maks 256 byte, 10 parameter)
+/// untuk mencegah penyalahgunaan query string raksasa (DoS guard).
 pub fn parse_query_params(query: Option<&str>) -> HashMap<String, String> {
     let mut map = HashMap::new();
     if let Some(q) = query {
-        for pair in q.split('&') {
+        let bounded = if q.len() > 256 {
+            let mut end = 256;
+            while end > 0 && !q.is_char_boundary(end) {
+                end -= 1;
+            }
+            &q[..end]
+        } else {
+            q
+        };
+        for pair in bounded.split('&').take(10) {
             if let Some((k, v)) = pair.split_once('=') {
-                if !k.is_empty() {
+                if !k.is_empty() && k.len() <= 32 && v.len() <= 64 {
                     map.insert(k.to_ascii_lowercase(), v.trim().to_string());
                 }
             }

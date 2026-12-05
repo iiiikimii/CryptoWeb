@@ -64,18 +64,75 @@ const DEFAULT_STATE: PaperTradingState = {
   history: [],
 };
 
+function isValidPosition(pos: unknown): pos is ActivePosition {
+  if (!pos || typeof pos !== 'object') return false;
+  const p = pos as Partial<ActivePosition>;
+  return (
+    typeof p.pair === 'string' &&
+    /^[a-z0-9]{4,20}$/.test(p.pair) &&
+    typeof p.symbol === 'string' &&
+    p.symbol.length > 0 &&
+    typeof p.baseAsset === 'string' &&
+    p.baseAsset.length > 0 &&
+    typeof p.entryPrice === 'number' &&
+    Number.isFinite(p.entryPrice) &&
+    p.entryPrice > 0 &&
+    typeof p.quantity === 'number' &&
+    Number.isFinite(p.quantity) &&
+    p.quantity > 0 &&
+    typeof p.investedIdr === 'number' &&
+    Number.isFinite(p.investedIdr) &&
+    p.investedIdr > 0 &&
+    typeof p.buyFeeIdr === 'number' &&
+    Number.isFinite(p.buyFeeIdr) &&
+    p.buyFeeIdr >= 0 &&
+    typeof p.openedAt === 'number' &&
+    Number.isFinite(p.openedAt)
+  );
+}
+
+function isValidHistoryItem(item: unknown): item is TradeHistoryItem {
+  if (!item || typeof item !== 'object') return false;
+  const h = item as Partial<TradeHistoryItem>;
+  return (
+    typeof h.id === 'string' &&
+    h.id.length > 0 &&
+    typeof h.pair === 'string' &&
+    h.pair.length > 0 &&
+    typeof h.symbol === 'string' &&
+    h.symbol.length > 0 &&
+    typeof h.entryPrice === 'number' &&
+    Number.isFinite(h.entryPrice) &&
+    h.entryPrice > 0 &&
+    typeof h.exitPrice === 'number' &&
+    Number.isFinite(h.exitPrice) &&
+    h.exitPrice > 0 &&
+    typeof h.profitIdr === 'number' &&
+    Number.isFinite(h.profitIdr) &&
+    typeof h.profitPct === 'number' &&
+    Number.isFinite(h.profitPct) &&
+    typeof h.closedAt === 'number' &&
+    Number.isFinite(h.closedAt)
+  );
+}
+
 function loadInitialState(): PaperTradingState {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return DEFAULT_STATE;
     const parsed = JSON.parse(raw) as Partial<PaperTradingState>;
+    const validBalance =
+      typeof parsed.balanceIdr === 'number' &&
+      Number.isFinite(parsed.balanceIdr) &&
+      parsed.balanceIdr >= 0
+        ? parsed.balanceIdr
+        : INITIAL_BALANCE_IDR;
     return {
-      balanceIdr:
-        typeof parsed.balanceIdr === 'number' && Number.isFinite(parsed.balanceIdr)
-          ? parsed.balanceIdr
-          : INITIAL_BALANCE_IDR,
-      position: parsed.position ?? null,
-      history: Array.isArray(parsed.history) ? parsed.history : [],
+      balanceIdr: validBalance,
+      position: isValidPosition(parsed.position) ? parsed.position : null,
+      history: Array.isArray(parsed.history)
+        ? parsed.history.filter(isValidHistoryItem).slice(0, 20)
+        : [],
     };
   } catch {
     return DEFAULT_STATE;
@@ -142,12 +199,21 @@ export const PaperTradingSimulator: React.FC<PaperTradingSimulatorProps> = ({
   }, [state.history]);
 
   const handleSimulateBuy = () => {
-    if (state.position || livePrice <= 0 || state.balanceIdr < 10_000) return;
+    if (
+      state.position ||
+      !Number.isFinite(livePrice) ||
+      livePrice <= 0 ||
+      !Number.isFinite(state.balanceIdr) ||
+      state.balanceIdr < 10_000
+    ) {
+      return;
+    }
 
     const investedIdr = state.balanceIdr;
     const buyFeeIdr = investedIdr * PER_SIDE_FEE_RATE;
     const netBuyIdr = investedIdr - buyFeeIdr;
     const quantity = netBuyIdr / livePrice;
+    if (!Number.isFinite(quantity) || quantity <= 0) return;
 
     setState((prev) => ({
       ...prev,

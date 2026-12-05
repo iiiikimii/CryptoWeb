@@ -40,9 +40,18 @@ export const ScalpingCalculator: React.FC<ScalpingCalculatorProps> = ({
   }, [baseAsset]);
 
   const calc = useMemo(() => {
-    const capital = Math.max(0, Number(capitalInput.replace(/,/g, '.')) || 0);
-    const buyPrice = Math.max(0, Number(buyPriceInput.replace(/,/g, '.')) || 0);
-    const totalFeePct = Math.max(0, Number(totalFeeInput.replace(/,/g, '.')) || 0);
+    const rawCapital = Number(capitalInput.replace(/,/g, '.'));
+    const rawBuyPrice = Number(buyPriceInput.replace(/,/g, '.'));
+    const rawFeePct = Number(totalFeeInput.replace(/,/g, '.'));
+
+    const capital = Number.isFinite(rawCapital)
+      ? Math.min(1_000_000_000_000, Math.max(0, rawCapital))
+      : 0;
+    const buyPrice = Number.isFinite(rawBuyPrice) ? Math.max(0, rawBuyPrice) : 0;
+    // Batasi fee maksimal 10% agar rumus BEP tidak pernah meledak ke Infinity/NaN
+    const totalFeePct = Number.isFinite(rawFeePct)
+      ? Math.min(10, Math.max(0, rawFeePct))
+      : 0;
 
     if (capital <= 0 || buyPrice <= 0) {
       return null;

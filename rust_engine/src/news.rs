@@ -14,9 +14,9 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
-/// Cache memori ringan 120 detik untuk berita Indodax agar `/api/market` tidak berulang kali
-/// mengunduh RSS pada setiap polling 1,5 detik.
-static NEWS_CACHE: OnceLock<Mutex<Option<(i64, Vec<NewsItem>)>>> = OnceLock::new();
+/// Cache memori ringan 30 detik untuk RSS berita Indodax agar tahan rate-limit & hemat CPU.
+static NEWS_CACHE: OnceLock<Mutex<Option<(i64, NewsResponse)>>> = OnceLock::new();
+static NEWS_HTTP: OnceLock<Client> = OnceLock::new();
 
 /// Kamus koin IDR aktif di Indodax untuk mendeteksi koin yang dibahas pada berita resmi Indodax.
 const NEWS_COIN_DICTIONARY: &[(&str, &str, &str, &[&str])] = &[
@@ -73,11 +73,25 @@ const BEARISH_KEYWORDS: &[&str] = &[
 
 /// Orkestrator utama endpoint `GET /api/news` — 100% bersumber langsung dari `https://indodax.com`.
 pub async fn build_news_response() -> Result<NewsResponse, ClientError> {
-    let client = Client::builder()
-        .timeout(Duration::from_secs(6))
-        .user_agent("Mozilla/5.0 (compatible; IndodaxPulse/1.0)")
-        .build()
-        .map_err(|e| ClientError(format!("Gagal membuat HTTP client berita Indodax: {}", e)))?;
+    let now = IndodaxClient::now_unix_secs();
+    if let Ok(guard) = NEWS_CACHE.get_or_init(|| Mutex::new(None)).lock() {
+        if let Some((ts, cached)) = guard.as_ref() {
+            if now - *ts < 25 {
+                return Ok(cached.clone());
+            }
+        }
+    }
+
+    let client = NEWS_HTTP
+        .get_or_init(|| {
+            Client::builder()
+                .timeout(Duration::from_secs(7))
+                .pool_max_idle_per_host(4)
+                .user_agent("Mozilla/5.0 (compatible; IndodaxPulse/1.0)")
+                .build()
+                .unwrap_or_else(|_| Client::new())
+        })
+        .clone();
 
     let indodax_client = IndodaxClient::new()?;
 
@@ -149,106 +163,21 @@ pub async fn build_news_response() -> Result<NewsResponse, ClientError> {
 
     articles.truncate(24);
 
-    // Simpan ke cache memori agar `/api/market` dapat membaca sentimen berita koin secara instan
     let updated_at = IndodaxClient::now_unix_secs();
-    if let Ok(mut guard) = NEWS_CACHE.get_or_init(|| Mutex::new(None)).lock() {
-        *guard = Some((updated_at, articles.clone()));
-    }
-
     let coin_calls = build_coin_calls(&articles);
 
-    Ok(NewsResponse {
+    let response = NewsResponse {
         fear_greed: indodax_sentiment,
         coin_calls,
         articles,
         updated_at,
-    })
-}
-
-/// Mengambil sentimen berita resmi Indodax terbaru untuk satu koin tertentu (misal `"solidr"`)
-/// menggunakan cache 120 detik + timeout pendek 2,5 detik agar tidak memperlambat `/api/market`.
-pub async fn get_coin_news_sentiment(pair_lower: &str) -> (String, Option<String>) {
-    let now = IndodaxClient::now_unix_secs();
-    let cached_articles = NEWS_CACHE
-        .get_or_init(|| Mutex::new(None))
-        .lock()
-        .ok()
-        .and_then(|g| {
-            g.as_ref()
-                .filter(|(ts, _)| now - *ts < 120)
-                .map(|(_, list)| list.clone())
-        });
-
-    let articles = if let Some(list) = cached_articles {
-        list
-    } else {
-        let Ok(client) = Client::builder()
-            .timeout(Duration::from_millis(2500))
-            .user_agent("Mozilla/5.0 (compatible; IndodaxPulse/1.0)")
-            .build()
-        else {
-            return ("neutral".to_string(), None);
-        };
-
-        let (berita_res, signal_res) = tokio::join!(
-            fetch_rss_feed(
-                &client,
-                "Indodax Berita",
-                "https://indodax.com/academy/category/berita/feed/"
-            ),
-            fetch_rss_feed(
-                &client,
-                "Indodax Market Signal",
-                "https://indodax.com/academy/category/market-signal/feed/"
-            ),
-        );
-
-        let mut fresh = Vec::new();
-        if let Ok(b) = berita_res {
-            fresh.extend(b);
-        }
-        if let Ok(s) = signal_res {
-            fresh.extend(s);
-        }
-        fresh.sort_by(|a, b| b.published_ts.cmp(&a.published_ts));
-
-        if !fresh.is_empty() {
-            if let Ok(mut guard) = NEWS_CACHE.get_or_init(|| Mutex::new(None)).lock() {
-                *guard = Some((now, fresh.clone()));
-            }
-        }
-        fresh
     };
 
-    let base_upper = pair_lower.trim_end_matches("idr").to_ascii_uppercase();
-    let mut bull = 0usize;
-    let mut bear = 0usize;
-    let mut headline: Option<String> = None;
-
-    for art in &articles {
-        if art.mentioned_coins.iter().any(|c| c == &base_upper) {
-            if headline.is_none() {
-                headline = Some(art.title.clone());
-            }
-            if art.sentiment == "bullish" {
-                bull += 1;
-            } else if art.sentiment == "bearish" {
-                bear += 1;
-                // Prioritaskan menampilkan headline bernada peringatan bila ada
-                headline = Some(art.title.clone());
-            }
-        }
+    if let Ok(mut guard) = NEWS_CACHE.get_or_init(|| Mutex::new(None)).lock() {
+        *guard = Some((updated_at, response.clone()));
     }
 
-    let sentiment = if bear > bull {
-        "bearish"
-    } else if bull > bear {
-        "bullish"
-    } else {
-        "neutral"
-    };
-
-    (sentiment.to_string(), headline)
+    Ok(response)
 }
 
 /// Menghitung persentase koin IDR aktif Indodax yang sedang hijau (0–100) dari `/api/summaries`.
@@ -382,7 +311,18 @@ async fn fetch_rss_feed(
         .await
         .map_err(|e| ClientError(format!("Gagal membaca teks RSS {}: {}", source, e)))?;
 
-    Ok(parse_rss_items(&xml, source, 12))
+    // Batasi ukuran XML maksimal 512 KB untuk mencegah lonjakan memori (DoS guard)
+    let bounded_xml = if xml.len() > 512 * 1024 {
+        let mut end = 512 * 1024;
+        while end > 0 && !xml.is_char_boundary(end) {
+            end -= 1;
+        }
+        &xml[..end]
+    } else {
+        &xml
+    };
+
+    Ok(parse_rss_items(bounded_xml, source, 12))
 }
 
 fn parse_rss_items(xml: &str, source: &str, max_items: usize) -> Vec<NewsItem> {
@@ -442,9 +382,12 @@ fn parse_rss_items(xml: &str, source: &str, max_items: usize) -> Vec<NewsItem> {
     items
 }
 
+/// Validasi ketat: tautan berita hanya boleh berasal dari domain resmi `https://indodax.com/`
+/// (mencegah XSS, `javascript:`, maupun open-redirect ke situs phishing).
 fn is_safe_http_url(url: &str) -> bool {
     let lower = url.trim().to_ascii_lowercase();
-    (lower.starts_with("https://") || lower.starts_with("http://")) && url.len() <= 2048
+    (lower.starts_with("https://indodax.com/") || lower.starts_with("https://www.indodax.com/"))
+        && url.len() <= 2048
 }
 
 fn parse_rfc2822_timestamp(raw: &str) -> i64 {

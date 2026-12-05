@@ -294,8 +294,36 @@ export const PriceChart: React.FC<PriceChartProps> = ({
 
     const WIB_OFFSET_SECS = 7 * 3600;
 
+    // Sanitasi data seri sebelum dikirim ke lightweight-charts agar bebas NaN/Infinity & selalu terurut naik
+    const safeCandles = candles
+      .filter(
+        (c) =>
+          Number.isFinite(c.time) &&
+          c.time > 0 &&
+          Number.isFinite(c.open) &&
+          c.open > 0 &&
+          Number.isFinite(c.high) &&
+          c.high > 0 &&
+          Number.isFinite(c.low) &&
+          c.low > 0 &&
+          Number.isFinite(c.close) &&
+          c.close > 0
+      )
+      .sort((a, b) => a.time - b.time)
+      .filter((c, idx, arr) => idx === 0 || c.time > arr[idx - 1].time);
+
+    const sanitizeLinePoints = (points: IndicatorPoint[]) =>
+      points
+        .filter((pt) => Number.isFinite(pt.time) && pt.time > 0 && Number.isFinite(pt.value))
+        .sort((a, b) => a.time - b.time)
+        .filter((pt, idx, arr) => idx === 0 || pt.time > arr[idx - 1].time)
+        .map((pt) => ({
+          time: (pt.time + WIB_OFFSET_SECS) as UTCTimestamp,
+          value: pt.value,
+        }));
+
     candleSeries.setData(
-      candles.map((c) => ({
+      safeCandles.map((c) => ({
         time: (c.time + WIB_OFFSET_SECS) as UTCTimestamp,
         open: c.open,
         high: c.high,
@@ -304,33 +332,10 @@ export const PriceChart: React.FC<PriceChartProps> = ({
       }))
     );
 
-    ema9Series.setData(
-      ema9.map((pt) => ({
-        time: (pt.time + WIB_OFFSET_SECS) as UTCTimestamp,
-        value: pt.value,
-      }))
-    );
-
-    ema21Series.setData(
-      ema21.map((pt) => ({
-        time: (pt.time + WIB_OFFSET_SECS) as UTCTimestamp,
-        value: pt.value,
-      }))
-    );
-
-    ema50Series.setData(
-      ema50.map((pt) => ({
-        time: (pt.time + WIB_OFFSET_SECS) as UTCTimestamp,
-        value: pt.value,
-      }))
-    );
-
-    rsiLineSeries.setData(
-      rsiSeries.map((pt) => ({
-        time: (pt.time + WIB_OFFSET_SECS) as UTCTimestamp,
-        value: pt.value,
-      }))
-    );
+    ema9Series.setData(sanitizeLinePoints(ema9));
+    ema21Series.setData(sanitizeLinePoints(ema21));
+    ema50Series.setData(sanitizeLinePoints(ema50));
+    rsiLineSeries.setData(sanitizeLinePoints(rsiSeries));
 
     const currentKey = `${pair}:${timeframe}`;
     if (lastFittedKeyRef.current !== currentKey) {

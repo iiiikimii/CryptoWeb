@@ -30,10 +30,15 @@ pub const LIQUID_IDR_COINS: &[CoinMeta] = &[
 ];
 
 pub fn parse_value_to_f64(value: &Value) -> f64 {
-    match value {
+    let parsed = match value {
         Value::Number(n) => n.as_f64().unwrap_or(0.0),
         Value::String(s) => s.trim().parse::<f64>().unwrap_or(0.0),
         _ => 0.0,
+    };
+    if parsed.is_finite() {
+        parsed
+    } else {
+        0.0
     }
 }
 

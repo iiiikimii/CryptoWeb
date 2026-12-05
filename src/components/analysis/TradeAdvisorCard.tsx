@@ -53,7 +53,33 @@ const LOCKED_TRADE_KEY = 'indodax_locked_trade_plan_v1';
 function readLockedTrade(): LockedTrade | null {
   try {
     const raw = window.localStorage.getItem(LOCKED_TRADE_KEY);
-    return raw ? (JSON.parse(raw) as LockedTrade) : null;
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<LockedTrade>;
+    if (
+      !parsed ||
+      typeof parsed !== 'object' ||
+      typeof parsed.pair !== 'string' ||
+      !/^[a-z0-9]{4,20}$/.test(parsed.pair) ||
+      typeof parsed.symbol !== 'string' ||
+      parsed.symbol.length === 0 ||
+      typeof parsed.entryPrice !== 'number' ||
+      !Number.isFinite(parsed.entryPrice) ||
+      parsed.entryPrice <= 0 ||
+      typeof parsed.tp1Price !== 'number' ||
+      !Number.isFinite(parsed.tp1Price) ||
+      parsed.tp1Price <= 0 ||
+      typeof parsed.tp2Price !== 'number' ||
+      !Number.isFinite(parsed.tp2Price) ||
+      parsed.tp2Price <= 0 ||
+      typeof parsed.slPrice !== 'number' ||
+      !Number.isFinite(parsed.slPrice) ||
+      parsed.slPrice <= 0 ||
+      typeof parsed.lockedAt !== 'number' ||
+      !Number.isFinite(parsed.lockedAt)
+    ) {
+      return null;
+    }
+    return parsed as LockedTrade;
   } catch {
     return null;
   }
@@ -82,14 +108,32 @@ export const TradeAdvisorCard: React.FC<TradeAdvisorCardProps> = ({
   }, []);
 
   const handleLockCurrentPlan = () => {
-    if (!advisor || livePrice <= 0) return;
+    if (!advisor || !Number.isFinite(livePrice) || livePrice <= 0) return;
+    // Pastikan TP1 selalu di atas harga beli (+min 0.6%) & SL selalu di bawah harga beli (-min 0.5%)
+    // sehingga tidak langsung memicu status "TP TERCAPAI" palsu jika harga sudah sempat bergerak naik.
+    const rawTp1 = advisor.realisticTp1Price;
+    const tp1Price =
+      typeof rawTp1 === 'number' && Number.isFinite(rawTp1) && rawTp1 > livePrice * 1.005
+        ? rawTp1
+        : livePrice * 1.015;
+    const rawTp2 = advisor.realisticTp2Price;
+    const tp2Price =
+      typeof rawTp2 === 'number' && Number.isFinite(rawTp2) && rawTp2 > tp1Price * 1.002
+        ? rawTp2
+        : Math.max(tp1Price * 1.01, livePrice * 1.025);
+    const rawSl = advisor.realisticSlPrice;
+    const slPrice =
+      typeof rawSl === 'number' && Number.isFinite(rawSl) && rawSl > 0 && rawSl < livePrice * 0.995
+        ? rawSl
+        : livePrice * 0.99;
+
     const plan: LockedTrade = {
       pair,
       symbol,
       entryPrice: livePrice,
-      tp1Price: advisor.realisticTp1Price ?? livePrice * 1.015,
-      tp2Price: advisor.realisticTp2Price ?? livePrice * 1.025,
-      slPrice: advisor.realisticSlPrice ?? livePrice * 0.99,
+      tp1Price,
+      tp2Price,
+      slPrice,
       lockedAt: Math.floor(Date.now() / 1000),
     };
     setLockedTrade(plan);

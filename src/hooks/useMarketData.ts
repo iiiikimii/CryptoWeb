@@ -39,10 +39,31 @@ const FETCH_TIMEOUT_MS = 12000;
 const MARKET_CACHE_PREFIX = 'indodax_last_market_';
 const SCREENER_CACHE_KEY = 'indodax_last_screener_v2';
 
+function isValidMarketCache(data: unknown): data is MarketResponse {
+  if (!data || typeof data !== 'object') return false;
+  const m = data as Partial<MarketResponse>;
+  return (
+    typeof m.pair === 'string' &&
+    typeof m.symbol === 'string' &&
+    typeof m.lastPrice === 'number' &&
+    Number.isFinite(m.lastPrice) &&
+    m.lastPrice > 0 &&
+    Array.isArray(m.candles) &&
+    Array.isArray(m.ema9) &&
+    Array.isArray(m.ema21) &&
+    typeof m.orderbook === 'object' &&
+    m.orderbook !== null &&
+    typeof m.tradePlan === 'object' &&
+    m.tradePlan !== null
+  );
+}
+
 function readCachedMarket(key: string): MarketResponse | null {
   try {
     const raw = window.sessionStorage.getItem(`${MARKET_CACHE_PREFIX}${key}`);
-    return raw ? (JSON.parse(raw) as MarketResponse) : null;
+    if (!raw) return null;
+    const parsed: unknown = JSON.parse(raw);
+    return isValidMarketCache(parsed) ? parsed : null;
   } catch {
     return null;
   }
@@ -61,9 +82,28 @@ function readCachedScreener(): { coins: ScreenerCoin[]; dailyPicks: DailyBuyPick
     const raw = window.sessionStorage.getItem(SCREENER_CACHE_KEY);
     if (!raw) return { coins: [], dailyPicks: [] };
     const parsed = JSON.parse(raw) as Partial<ScreenerResponse>;
+    const validCoins = Array.isArray(parsed.coins)
+      ? parsed.coins.filter(
+          (c): c is ScreenerCoin =>
+            Boolean(c) &&
+            typeof c.pair === 'string' &&
+            typeof c.symbol === 'string' &&
+            typeof c.lastPrice === 'number' &&
+            Number.isFinite(c.lastPrice)
+        )
+      : [];
+    const validPicks = Array.isArray(parsed.dailyPicks)
+      ? parsed.dailyPicks.filter(
+          (p): p is DailyBuyPick =>
+            Boolean(p) &&
+            typeof p.pair === 'string' &&
+            typeof p.lastPrice === 'number' &&
+            Number.isFinite(p.lastPrice)
+        )
+      : [];
     return {
-      coins: Array.isArray(parsed.coins) ? parsed.coins : [],
-      dailyPicks: Array.isArray(parsed.dailyPicks) ? parsed.dailyPicks : [],
+      coins: validCoins,
+      dailyPicks: validPicks,
     };
   } catch {
     return { coins: [], dailyPicks: [] };

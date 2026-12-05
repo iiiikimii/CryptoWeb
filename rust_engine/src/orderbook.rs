@@ -32,7 +32,7 @@ pub fn analyze_orderbook(depth: &IndodaxDepthRaw, top_n: usize) -> OrderbookAnal
         let volume = parse_value_to_f64(&level[1]);
         let value_idr = price * volume;
 
-        if price <= 0.0 || volume <= 0.0 {
+        if !price.is_finite() || !volume.is_finite() || !value_idr.is_finite() || price <= 0.0 || volume <= 0.0 {
             continue;
         }
 
@@ -60,7 +60,7 @@ pub fn analyze_orderbook(depth: &IndodaxDepthRaw, top_n: usize) -> OrderbookAnal
         let volume = parse_value_to_f64(&level[1]);
         let value_idr = price * volume;
 
-        if price <= 0.0 || volume <= 0.0 {
+        if !price.is_finite() || !volume.is_finite() || !value_idr.is_finite() || price <= 0.0 || volume <= 0.0 {
             continue;
         }
 

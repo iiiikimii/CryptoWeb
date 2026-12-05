@@ -106,11 +106,11 @@ function formatCountdownMinutes(diffMinutes: number): string {
   return `${h} jam ${m} mnt`;
 }
 
-/** Validasi ketat tautan eksternal agar aman dari skema berbahaya (anti-XSS). */
+/** Validasi ketat tautan eksternal agar 100% hanya mengarah ke domain resmi Indodax HTTPS (anti-XSS & anti-open-redirect). */
 function getSafeHref(url: string): string {
   const trimmed = url.trim();
-  if (/^https?:\/\//i.test(trimmed)) return trimmed;
-  return '#';
+  if (/^https:\/\/(www\.)?indodax\.com\//i.test(trimmed)) return trimmed;
+  return 'https://indodax.com/academy/';
 }
 
 /** Format waktu relatif Bahasa Indonesia ("Baru saja", "5 mnt lalu", "2 jam lalu"). */
