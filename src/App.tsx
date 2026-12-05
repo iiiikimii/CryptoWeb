@@ -274,7 +274,9 @@ export const App: React.FC = () => {
 
             <TradeAdvisorCard
               advisor={market?.advisor}
+              pair={selectedPair}
               symbol={market?.symbol ?? activeCoin.symbol}
+              livePrice={market?.lastPrice ?? 0}
               onOpenNewsTab={() => {
                 setMainView('news');
                 window.scrollTo({ top: 0, behavior: 'smooth' });

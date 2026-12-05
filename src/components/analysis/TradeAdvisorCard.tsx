@@ -7,18 +7,20 @@
  * - 4 Pilar Konteks (Tren 15m, Pola Candle, BTC & Biaya Nyata, Berita Indodax) + Langkah Harian
  */
 
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertOctagon,
   ArrowDownRight,
   ArrowUpRight,
   CheckCircle2,
   Clock,
+  Lock,
   Newspaper,
   ShieldAlert,
   ShieldCheck,
   TrendingDown,
   TrendingUp,
+  Unlock,
 } from 'lucide-react';
 import type { TradeAdvisor } from '../../types/market';
 import {
@@ -29,17 +31,83 @@ import {
 
 interface TradeAdvisorCardProps {
   advisor: TradeAdvisor | null | undefined;
+  pair: string;
   symbol: string;
+  livePrice: number;
   onOpenNewsTab: () => void;
 }
 
+interface LockedTrade {
+  pair: string;
+  symbol: string;
+  entryPrice: number;
+  tp1Price: number;
+  tp2Price: number;
+  slPrice: number;
+  lockedAt: number;
+}
+
 const SAMPLE_CAPITAL_IDR = 400_000;
+const LOCKED_TRADE_KEY = 'indodax_locked_trade_plan_v1';
+
+function readLockedTrade(): LockedTrade | null {
+  try {
+    const raw = window.localStorage.getItem(LOCKED_TRADE_KEY);
+    return raw ? (JSON.parse(raw) as LockedTrade) : null;
+  } catch {
+    return null;
+  }
+}
+
+function formatCountdownSecs(secs: number): string {
+  const s = Math.max(0, Math.floor(secs));
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return `${String(m).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
+}
 
 export const TradeAdvisorCard: React.FC<TradeAdvisorCardProps> = ({
   advisor,
+  pair,
   symbol,
+  livePrice,
   onOpenNewsTab,
 }) => {
+  const [nowSec, setNowSec] = useState(() => Math.floor(Date.now() / 1000));
+  const [lockedTrade, setLockedTrade] = useState<LockedTrade | null>(readLockedTrade);
+
+  useEffect(() => {
+    const id = window.setInterval(() => setNowSec(Math.floor(Date.now() / 1000)), 1000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const handleLockCurrentPlan = () => {
+    if (!advisor || livePrice <= 0) return;
+    const plan: LockedTrade = {
+      pair,
+      symbol,
+      entryPrice: livePrice,
+      tp1Price: advisor.realisticTp1Price ?? livePrice * 1.015,
+      tp2Price: advisor.realisticTp2Price ?? livePrice * 1.025,
+      slPrice: advisor.realisticSlPrice ?? livePrice * 0.99,
+      lockedAt: Math.floor(Date.now() / 1000),
+    };
+    setLockedTrade(plan);
+    try {
+      window.localStorage.setItem(LOCKED_TRADE_KEY, JSON.stringify(plan));
+    } catch {
+      // Abaikan error storage
+    }
+  };
+
+  const handleUnlockPlan = () => {
+    setLockedTrade(null);
+    try {
+      window.localStorage.removeItem(LOCKED_TRADE_KEY);
+    } catch {
+      // Abaikan
+    }
+  };
   if (!advisor) {
     return (
       <section className="rounded-2xl border border-white/[0.06] bg-[#12161F] p-5 animate-pulse space-y-3">
@@ -98,10 +166,99 @@ export const TradeAdvisorCard: React.FC<TradeAdvisorCardProps> = ({
       ? -(SAMPLE_CAPITAL_IDR * (advisor.realisticSlPct + 0.51)) / 100
       : null;
 
+  const secsToNextClose =
+    advisor.nextCandleCloseTs && advisor.nextCandleCloseTs > nowSec
+      ? advisor.nextCandleCloseTs - nowSec
+      : 0;
+
+  const activeLockedForPair =
+    lockedTrade && lockedTrade.pair === pair ? lockedTrade : null;
+
+  const lockedLivePct =
+    activeLockedForPair && livePrice > 0
+      ? ((livePrice - activeLockedForPair.entryPrice) / activeLockedForPair.entryPrice) * 100
+      : 0;
+
   return (
     <section
       className={`rounded-2xl border ${theme.border} border-l-4 ${theme.accent} bg-[#12161F] p-4 sm:p-5 space-y-4`}
     >
+      {/* Bar Anti-Repainting (Sinyal Berbasis Candle Tutup) + Tombol Kunci Posisi */}
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-white/[0.06] text-[11px]">
+        <div className="inline-flex items-center gap-2 text-zinc-300">
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/25 text-emerald-400 font-semibold">
+            <Lock className="w-3 h-3" />
+            Anti-Repainting (Candle Tutup)
+          </span>
+          <span className="text-zinc-400 font-mono num-tabular">
+            Evaluasi ulang dalam{' '}
+            <strong className="text-white">{formatCountdownSecs(secsToNextClose)}</strong>
+          </span>
+        </div>
+
+        {!activeLockedForPair ? (
+          <button
+            type="button"
+            disabled={livePrice <= 0}
+            onClick={handleLockCurrentPlan}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-zinc-100 font-semibold transition-colors disabled:opacity-40"
+            title="Klik jika Anda baru saja masuk posisi di Indodax agar TP & SL Anda terkunci dan tidak panik saat harga berfluktuasi"
+          >
+            <Lock className="w-3 h-3 text-sky-400" />
+            Kunci Posisi Saya (Pantau TP/SL)
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={handleUnlockPlan}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-300 font-semibold transition-colors"
+          >
+            <Unlock className="w-3 h-3" />
+            Lepas Kunci Posisi
+          </button>
+        )}
+      </div>
+
+      {/* Pelacak Posisi Terkunci (Anti-Panik Jual Saat Harga Goyang Tipis) */}
+      {activeLockedForPair && livePrice > 0 && (
+        <div
+          className={`rounded-xl border p-3.5 space-y-2 text-xs ${
+            livePrice >= activeLockedForPair.tp1Price
+              ? 'bg-emerald-500/10 border-emerald-500/40'
+              : livePrice <= activeLockedForPair.slPrice
+                ? 'bg-rose-500/10 border-rose-500/40'
+                : 'bg-sky-500/[0.08] border-sky-500/30'
+          }`}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-bold text-white">
+              {livePrice >= activeLockedForPair.tp1Price
+                ? 'TARGET TP 1 TERCAPAI — SIAP AMANKAN PROFIT!'
+                : livePrice <= activeLockedForPair.slPrice
+                  ? 'BATAS SL TERSENTUH — DISIPLIN CUT LOSS SEKARANG!'
+                  : 'TAHAN POSISI — Masih Aman di Atas Batas SL (Jangan Panik Jual!)'}
+            </span>
+            <span
+              className={`font-mono num-tabular font-bold ${
+                lockedLivePct - 0.51 >= 0 ? 'text-emerald-400' : 'text-rose-400'
+              }`}
+            >
+              Gerak {formatPercent(lockedLivePct)} (est. bersih{' '}
+              {formatPercent(lockedLivePct - 0.51)})
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] font-mono num-tabular text-zinc-300">
+            <span>Entry Anda: {formatIdrPrice(activeLockedForPair.entryPrice)}</span>
+            <span className="text-emerald-400">
+              TP 1: {formatIdrPrice(activeLockedForPair.tp1Price)}
+            </span>
+            <span className="text-rose-400">
+              SL Wajib: {formatIdrPrice(activeLockedForPair.slPrice)}
+            </span>
+          </div>
+        </div>
+      )}
+
       {/* 1. Header Keputusan Real-Time per Timeframe */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="flex items-start gap-3">

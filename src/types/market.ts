@@ -182,6 +182,8 @@ export interface TradeAdvisor {
   greenFlags: string[];
   waitCondition: string;
   actionPlan: string[];
+  signalCandleTime?: number;
+  nextCandleCloseTs?: number;
 }
 
 export interface MarketResponse {

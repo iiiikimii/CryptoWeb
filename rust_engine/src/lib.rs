@@ -328,14 +328,56 @@ pub async fn build_market_response(
         })
         .unwrap_or(0.0);
 
+    // ANTI-REPAINTING: Evaluasi keputusan sinyal, pola candle, Entry, TP, dan SL HANYA memakai
+    // candle yang sudah TUTUP (closed candles) agar saran tidak berubah-ubah tiap 1,5 detik di tengah candle!
+    let closed_candles: &[CandlePoint] = if candles.len() >= 30 {
+        &candles[..candles.len() - 1]
+    } else {
+        &candles
+    };
+    let closed_candles_15m: &[CandlePoint] = if candles_15m.len() >= 25 {
+        &candles_15m[..candles_15m.len() - 1]
+    } else {
+        &candles_15m
+    };
+
+    let closed_ref_price = closed_candles
+        .last()
+        .map(|c| c.close)
+        .filter(|&p| p > 0.0)
+        .unwrap_or(last_price);
+
+    let closed_ema9 = calculate_ema(closed_candles, 9);
+    let closed_ema21 = calculate_ema(closed_candles, 21);
+    let closed_ema50 = calculate_ema(closed_candles, 50);
+    let closed_rsi = calculate_rsi_wilder(closed_candles, 14);
+    let closed_deep = build_deep_analysis(
+        closed_ref_price,
+        high_24h,
+        low_24h,
+        closed_candles,
+        &closed_ema9,
+        &closed_ema21,
+        &closed_ema50,
+        &closed_rsi,
+        &orderbook,
+        &activity,
+    );
+
+    let signal_candle_time = closed_candles.last().map(|c| c.time).unwrap_or(now_ts);
+    let next_candle_close_ts = candles
+        .last()
+        .map(|c| c.time + tf_secs)
+        .unwrap_or(now_ts + tf_secs);
+
     let advisor = build_trade_advisor(
         &symbol,
         &timeframe,
-        last_price,
-        &candles,
-        &candles_15m,
-        &rsi,
-        &deep_analysis,
+        closed_ref_price,
+        closed_candles,
+        closed_candles_15m,
+        &closed_rsi,
+        &closed_deep,
         &orderbook,
         &activity,
         btc_change_24h,
@@ -343,6 +385,8 @@ pub async fn build_market_response(
         live_spread_pct,
         &news_sentiment,
         news_headline,
+        signal_candle_time,
+        next_candle_close_ts,
     );
 
     // Selaraskan trade_plan (yang tampil di Hero & garis TP/SL chart) dengan target realistis

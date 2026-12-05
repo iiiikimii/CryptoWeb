@@ -900,11 +900,11 @@ pub fn detect_candle_pattern(candles: &[CandlePoint]) -> (String, String) {
 pub fn build_trade_advisor(
     symbol: &str,
     timeframe: &str,
-    last_price: f64,
-    candles: &[CandlePoint],
-    candles_15m: &[CandlePoint],
-    rsi: &RsiSnapshot,
-    deep: &DeepAnalysis,
+    ref_price: f64,
+    closed_candles: &[CandlePoint],
+    closed_candles_15m: &[CandlePoint],
+    closed_rsi: &RsiSnapshot,
+    closed_deep: &DeepAnalysis,
     orderbook: &OrderbookAnalysis,
     activity: &MarketActivity,
     btc_change_24h: f64,
@@ -912,7 +912,14 @@ pub fn build_trade_advisor(
     live_spread_pct: f64,
     news_sentiment: &str,
     news_headline: Option<String>,
+    signal_candle_time: i64,
+    next_candle_close_ts: i64,
 ) -> TradeAdvisor {
+    let last_price = ref_price;
+    let candles = closed_candles;
+    let candles_15m = closed_candles_15m;
+    let rsi = closed_rsi;
+    let deep = closed_deep;
     const INDODAX_TAKER_FEE_PCT: f64 = 0.51;
     let total_cost_pct = round2(live_spread_pct + INDODAX_TAKER_FEE_PCT);
 
@@ -1353,6 +1360,8 @@ pub fn build_trade_advisor(
         green_flags,
         wait_condition,
         action_plan,
+        signal_candle_time,
+        next_candle_close_ts,
     }
 }
 

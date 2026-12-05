@@ -350,6 +350,9 @@ pub struct TradeAdvisor {
     pub green_flags: Vec<String>,
     pub wait_condition: String,
     pub action_plan: Vec<String>,
+    /// Timestamp candle terakhir yang sudah TUTUP (anti-repainting) & jadwal candle aktif berikutnya tutup
+    pub signal_candle_time: i64,
+    pub next_candle_close_ts: i64,
 }
 
 #[derive(Debug, Clone, Serialize)]
