@@ -309,6 +309,33 @@ pub struct TradePlan {
     pub basis: String,
 }
 
+/// Konsultan Keputusan Anti-Minus: menggabungkan Multi-Timeframe (15m), Pola Candle,
+/// Kondisi BTC & Breadth Indodax, Biaya Nyata (Spread + Fee 0,51%), Orderbook, dan Berita Indodax.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TradeAdvisor {
+    /// "avoid" | "wait" | "buy" | "take_profit"
+    pub action: String,
+    pub action_label: String,
+    pub safety_score: u8,
+    pub order_type: String,
+    pub mtf_trend_15m: String, // "bullish" | "bearish" | "neutral"
+    pub mtf_summary: String,
+    pub candle_pattern: String,
+    pub candle_pattern_bias: String, // "bullish" | "bearish" | "neutral"
+    pub btc_change_24h: f64,
+    pub indodax_green_pct: u8,
+    pub live_spread_pct: f64,
+    pub total_cost_pct: f64,
+    pub news_sentiment: String, // "bullish" | "bearish" | "neutral"
+    pub news_headline: Option<String>,
+    pub news_note: String,
+    pub red_flags: Vec<String>,
+    pub green_flags: Vec<String>,
+    pub wait_condition: String,
+    pub action_plan: Vec<String>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MarketResponse {
@@ -329,6 +356,7 @@ pub struct MarketResponse {
     pub activity: MarketActivity,
     pub trade_plan: TradePlan,
     pub deep_analysis: DeepAnalysis,
+    pub advisor: TradeAdvisor,
     pub updated_at: i64,
 }
 

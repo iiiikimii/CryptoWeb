@@ -12,12 +12,25 @@
 use crate::models::{
     BollingerSnapshot, CandlePoint, DeepAnalysis, EntryZone, IndicatorCheck, IndicatorPoint,
     MacdSnapshot, MarketActivity, OrderbookAnalysis, PivotLevels, RsiSnapshot, StochRsiSnapshot,
-    VolumeAnalysis, VwapSnapshot,
+    TradeAdvisor, VolumeAnalysis, VwapSnapshot,
 };
 
 #[inline]
 fn round2(v: f64) -> f64 {
     (v * 100.0).round() / 100.0
+}
+
+fn format_idr_inline(price: f64) -> String {
+    if price <= 0.0 {
+        return "Rp 0".to_string();
+    }
+    if price < 1.0 {
+        format!("Rp {:.6}", price)
+    } else if price < 100.0 {
+        format!("Rp {:.2}", price)
+    } else {
+        format!("Rp {:.0}", price)
+    }
 }
 
 /// Menghitung Exponential Moving Average (EMA) untuk periode tertentu.
@@ -780,6 +793,421 @@ pub fn build_deep_analysis(
         sl_pct: round2(sl_pct),
         risk_reward,
         strategy_steps,
+    }
+}
+
+/// Mendeteksi pola Price Action Candlestick pada 3 candle terakhir untuk mencegah
+/// kesalahan klasik pemula seperti "menangkap pisau jatuh" atau membeli puncak candle.
+pub fn detect_candle_pattern(candles: &[CandlePoint]) -> (String, String) {
+    if candles.len() < 3 {
+        return ("Data candle belum cukup".to_string(), "neutral".to_string());
+    }
+
+    // Gunakan candle terakhir yang sudah terbentuk dan 2 candle sebelumnya
+    let c2 = &candles[candles.len() - 1];
+    let c1 = &candles[candles.len() - 2];
+    let c0 = &candles[candles.len() - 3];
+
+    let body1 = (c1.close - c1.open).abs();
+    let range1 = (c1.high - c1.low).max(1e-12);
+    let lower_wick1 = c1.open.min(c1.close) - c1.low;
+    let upper_wick1 = c1.high - c1.open.max(c1.close);
+
+    let body2 = (c2.close - c2.open).abs();
+    let range2 = (c2.high - c2.low).max(1e-12);
+    let lower_wick2 = c2.open.min(c2.close) - c2.low;
+    let upper_wick2 = c2.high - c2.open.max(c2.close);
+
+    let is_green0 = c0.close > c0.open;
+    let is_green1 = c1.close > c1.open;
+    let is_green2 = c2.close > c2.open;
+    let is_red0 = c0.close < c0.open;
+    let is_red1 = c1.close < c1.open;
+    let is_red2 = c2.close < c2.open;
+
+    // 1. Bullish Engulfing (Candle hijau besar menelan penuh candle merah sebelumnya)
+    if is_red1 && is_green2 && c2.close > c1.open && c2.open <= c1.close && body2 > body1 * 1.05 {
+        return (
+            "Bullish Engulfing (Sinyal Balik Naik Kuat)".to_string(),
+            "bullish".to_string(),
+        );
+    }
+
+    // 2. Bearish Engulfing (Candle merah besar menelan penuh candle hijau sebelumnya)
+    if is_green1 && is_red2 && c2.close < c1.open && c2.open >= c1.close && body2 > body1 * 1.05 {
+        return (
+            "Bearish Engulfing (Tekanan Jual Mendadak)".to_string(),
+            "bearish".to_string(),
+        );
+    }
+
+    // 3. Hammer / Pin Bar Bawah (Ekor bawah panjang >= 2x body — pembeli menahan kejatuhan)
+    if (lower_wick2 >= body2 * 2.0 && lower_wick2 / range2 >= 0.55 && upper_wick2 <= range2 * 0.25)
+        || (lower_wick1 >= body1 * 2.0
+            && lower_wick1 / range1 >= 0.55
+            && upper_wick1 <= range1 * 0.25
+            && is_green2)
+    {
+        return (
+            "Hammer / Pin Bar Bawah (Pembeli Menahan Harga)".to_string(),
+            "bullish".to_string(),
+        );
+    }
+
+    // 4. Shooting Star / Pin Bar Atas (Ekor atas panjang — penolakan keras dari penjual)
+    if upper_wick2 >= body2 * 2.0 && upper_wick2 / range2 >= 0.55 && lower_wick2 <= range2 * 0.25 {
+        return (
+            "Shooting Star (Penolakan Atas — Rawan Turun)".to_string(),
+            "bearish".to_string(),
+        );
+    }
+
+    // 5. Tiga Candle Merah Beruntun (Pisau Jatuh — Dilarang tangkap sebelum berhenti!)
+    if is_red0 && is_red1 && is_red2 && c2.close < c1.close && c1.close < c0.close {
+        return (
+            "3 Candle Merah Beruntun (Pisau Jatuh — Jangan Tangkap)".to_string(),
+            "bearish".to_string(),
+        );
+    }
+
+    // 6. Tiga Candle Hijau Beruntun (Momentum kuat, hati-hati kejar pucuk)
+    if is_green0 && is_green1 && is_green2 && c2.close > c1.close && c1.close > c0.close {
+        return (
+            "3 Candle Hijau Beruntun (Momentum Naik — Jangan FOMO di Pucuk)".to_string(),
+            "bullish".to_string(),
+        );
+    }
+
+    // 7. Rebound awal (Candle sebelumnya merah, candle aktif mulai hijau di atas titik tengah)
+    if is_red1 && is_green2 && c2.close > (c1.open + c1.close) * 0.5 {
+        return (
+            "Awal Pantulan Hijau (Menunggu Penutupan Candle)".to_string(),
+            "bullish".to_string(),
+        );
+    }
+
+    ("Konsolidasi / Belum Ada Pola Pembalikan Jelas".to_string(), "neutral".to_string())
+}
+
+/// Mesin Keputusan Anti-Minus 6 Gerbang (Multi-Timeframe 15m + Pola Candle + BTC/Breadth
+/// + Biaya Nyata Spread & Fee + Orderbook + Berita Resmi Indodax).
+/// Sengaja dirancang KETAT agar melindungi trader pemula dari entry yang berpotensi minus.
+#[allow(clippy::too_many_arguments)]
+pub fn build_trade_advisor(
+    symbol: &str,
+    timeframe: &str,
+    last_price: f64,
+    candles: &[CandlePoint],
+    candles_15m: &[CandlePoint],
+    rsi: &RsiSnapshot,
+    deep: &DeepAnalysis,
+    orderbook: &OrderbookAnalysis,
+    activity: &MarketActivity,
+    btc_change_24h: f64,
+    indodax_green_pct: u8,
+    live_spread_pct: f64,
+    news_sentiment: &str,
+    news_headline: Option<String>,
+) -> TradeAdvisor {
+    const INDODAX_FEE_PCT: f64 = 0.51;
+    let total_cost_pct = round2(live_spread_pct + INDODAX_FEE_PCT);
+
+    // Gerbang 1: Analisis Multi-Timeframe 15 Menit (tren besar agar tidak tertipu noise 1m)
+    let ema9_15m = calculate_ema(candles_15m, 9);
+    let ema21_15m = calculate_ema(candles_15m, 21);
+    let rsi_15m = calculate_rsi_wilder(candles_15m, 14);
+    let e9_15 = ema9_15m.last().map(|p| p.value);
+    let e21_15 = ema21_15m.last().map(|p| p.value);
+    let r15_txt = rsi_15m
+        .value
+        .map(|v| format!("{:.1}", v))
+        .unwrap_or_else(|| "-".to_string());
+
+    let (mtf_trend_15m, mtf_summary) = match (e9_15, e21_15) {
+        (Some(e9), Some(e21)) if e9 > e21 && last_price >= e21 => (
+            "bullish".to_string(),
+            format!("Tren 15m: NAIK (EMA 9 > EMA 21, RSI 15m: {})", r15_txt),
+        ),
+        (Some(e9), Some(e21)) if e9 < e21 && last_price < e21 => (
+            "bearish".to_string(),
+            format!("Tren 15m: TURUN (EMA 9 < EMA 21, RSI 15m: {})", r15_txt),
+        ),
+        (Some(_), Some(_)) => (
+            "neutral".to_string(),
+            format!("Tren 15m: SIDEWAYS / TRANSISI (RSI 15m: {})", r15_txt),
+        ),
+        _ => (
+            "neutral".to_string(),
+            "Data timeframe 15m sedang dimuat".to_string(),
+        ),
+    };
+
+    // Gerbang 2: Pola Candlestick & Arah RSI (apakah RSI sedang berbalik naik?)
+    let (candle_pattern, candle_pattern_bias) = detect_candle_pattern(candles);
+    let rsi_turning_up = if rsi.series.len() >= 2 {
+        let last_r = rsi.series[rsi.series.len() - 1].value;
+        let prev_r = rsi.series[rsi.series.len() - 2].value;
+        last_r > prev_r
+    } else {
+        false
+    };
+
+    // Gerbang 3–6: Kumpulkan Red Flags (Bahaya penyebab minus) & Green Flags (Konfirmasi kuat)
+    let mut red_flags: Vec<String> = Vec::new();
+    let mut green_flags: Vec<String> = Vec::new();
+    let mut safety: i32 = 55;
+
+    // Evaluasi MTF 15m
+    if mtf_trend_15m == "bearish" {
+        safety -= 22;
+        red_flags.push(format!(
+            "Tren besar 15 menit masih TURUN ({}). Melawan tren besar adalah penyebab utama scalping minus.",
+            mtf_summary
+        ));
+    } else if mtf_trend_15m == "bullish" {
+        safety += 15;
+        green_flags.push(format!("Searah tren besar 15 menit ({}).", mtf_summary));
+    }
+
+    // Evaluasi Pola Candle
+    if candle_pattern_bias == "bearish" {
+        safety -= 18;
+        red_flags.push(format!("Pola grafik berbahaya: {}.", candle_pattern));
+    } else if candle_pattern_bias == "bullish" {
+        safety += 12;
+        green_flags.push(format!("Konfirmasi grafik positif: {}.", candle_pattern));
+    }
+
+    // Evaluasi BTC & Kondisi Seluruh Pasar Indodax
+    if btc_change_24h <= -3.0 {
+        safety -= 16;
+        red_flags.push(format!(
+            "BTC/IDR sedang turun tajam ({:.2}% 24j) — saat Bitcoin jatuh, 90% altcoin ikut terseret turun.",
+            btc_change_24h
+        ));
+    } else if btc_change_24h >= 0.5 {
+        safety += 8;
+        green_flags.push(format!("BTC/IDR mendukung (+{:.2}% 24j).", btc_change_24h));
+    }
+
+    if indodax_green_pct < 30 {
+        safety -= 12;
+        red_flags.push(format!(
+            "Pasar Indodax didominasi merah (hanya {}% koin hijau) — sangat rawan false breakout.",
+            indodax_green_pct
+        ));
+    } else if indodax_green_pct >= 55 {
+        safety += 8;
+        green_flags.push(format!(
+            "Sentimen pasar Indodax sehat ({}% koin bergerak hijau).",
+            indodax_green_pct
+        ));
+    }
+
+    // Evaluasi Biaya Nyata (Spread Live + Fee 0,51%)
+    if live_spread_pct > 0.30 {
+        safety -= 15;
+        red_flags.push(format!(
+            "Spread Bid-Ask lebar ({:.2}%). Jika Market Buy, Anda langsung minus -{:.2}% (Spread + Fee 0,51%) di detik pertama!",
+            live_spread_pct, total_cost_pct
+        ));
+    } else {
+        safety += 6;
+        green_flags.push(format!(
+            "Spread tipis ({:.2}%), total biaya keluar-masuk terjaga di {:.2}%.",
+            live_spread_pct, total_cost_pct
+        ));
+    }
+
+    if deep.tp1_pct < total_cost_pct * 2.0 {
+        safety -= 10;
+        red_flags.push(format!(
+            "Target kenaikan TP1 (+{:.1}%) terlalu tipis dibanding biaya nyata ({:.2}%) — profit rawan habis dimakan fee.",
+            deep.tp1_pct, total_cost_pct
+        ));
+    }
+
+    // Evaluasi RSI & Overbought/Oversold
+    let rsi_val = rsi.value.unwrap_or(50.0);
+    if rsi_val > 68.0 {
+        safety -= 20;
+        red_flags.push(format!(
+            "RSI(14) terlalu tinggi ({:.1} > 68) — membeli di sini berarti mengejar pucuk (FOMO).",
+            rsi_val
+        ));
+    } else if rsi_val < 35.0 && rsi_turning_up {
+        safety += 12;
+        green_flags.push(format!(
+            "RSI(14) di area murah ({:.1}) dan mulai berbalik melengkung naik.",
+            rsi_val
+        ));
+    } else if rsi_val < 30.0 && !rsi_turning_up {
+        safety -= 8;
+        red_flags.push(format!(
+            "RSI rendah ({:.1}) TAPI arahnya masih menukik turun — tunggu melengkung naik dulu.",
+            rsi_val
+        ));
+    }
+
+    // Evaluasi Orderbook & Likuiditas
+    if activity.level == "quiet" {
+        safety -= 15;
+        red_flags.push(format!(
+            "Transaksi 1 menit terakhir SEPI ({} trx/mnt) — order sulit laku dan rawan nyangkut.",
+            activity.trades_last_1m
+        ));
+    } else if orderbook.buyer_pressure_pct >= 56.0 {
+        safety += 8;
+        green_flags.push(format!(
+            "Antrean beli dominan ({:.1}% Bid) & pasar aktif ({} trx/mnt).",
+            orderbook.buyer_pressure_pct, activity.trades_last_1m
+        ));
+    } else if orderbook.seller_pressure_pct >= 60.0 {
+        safety -= 10;
+        red_flags.push(format!(
+            "Tekanan antrean jual tebal ({:.1}% Ask) menghambat kenaikan harga.",
+            orderbook.seller_pressure_pct
+        ));
+    }
+
+    // Evaluasi Berita Resmi Indodax untuk Koin Ini
+    let news_note = match (news_sentiment, news_headline.as_ref()) {
+        ("bearish", Some(hl)) => {
+            safety -= 18;
+            red_flags.push(format!(
+                "Ada berita Indodax bernada hati-hati/negatif untuk {}: \"{}\".",
+                symbol, hl
+            ));
+            format!("Sentimen berita Indodax cenderung negatif/waspada: \"{}\"", hl)
+        }
+        ("bullish", Some(hl)) => {
+            safety += 10;
+            green_flags.push(format!(
+                "Didukung katalis berita positif Indodax: \"{}\".",
+                hl
+            ));
+            format!("Ada katalis berita positif dari Indodax: \"{}\"", hl)
+        }
+        (_, Some(hl)) => format!("Berita terbaru Indodax terkait {}: \"{}\"", symbol, hl),
+        _ => format!(
+            "Belum ada berita khusus {} di Indodax hari ini — fokus pada konfirmasi grafik & tren BTC.",
+            symbol
+        ),
+    };
+
+    // Peringatan khusus timeframe 1m
+    if timeframe == "1" && red_flags.len() >= 2 {
+        red_flags.push(
+            "Anda sedang di timeframe 1m yang penuh sinyal palsu — pindah ke 5m untuk melihat arah lebih bersih."
+                .to_string(),
+        );
+    }
+
+    let safety_score = safety.clamp(5, 95) as u8;
+
+    // Keputusan Akhir yang TEGAS & JUJUR (Anti-Minus)
+    let limit_entry = deep
+        .entry_zones
+        .get(1)
+        .map(|z| z.price)
+        .unwrap_or(last_price * 0.992);
+    let limit_entry_str = format_idr_inline(limit_entry);
+    let pivot_str = format_idr_inline(deep.pivots.pivot);
+
+    let (action, action_label, order_type, wait_condition) = if rsi_val > 68.0 {
+        (
+            "take_profit".to_string(),
+            "AMANKAN PROFIT / JANGAN BELI DI PUCUK".to_string(),
+            "PASANG JUAL / TUNGGU KOREKSI".to_string(),
+            format!(
+                "Jangan beli sekarang. Tunggu koreksi sehat turun mendekati area EMA 21 / Support di sekitar {} baru pertimbangkan masuk.",
+                limit_entry_str
+            ),
+        )
+    } else if safety_score >= 68
+        && mtf_trend_15m != "bearish"
+        && candle_pattern_bias != "bearish"
+        && news_sentiment != "bearish"
+        && activity.level != "quiet"
+    {
+        (
+            "buy".to_string(),
+            "SETUP ENTRY VALID — BOLEH CICIL LIMIT".to_string(),
+            "LIMIT ORDER (Antre Bid — Hindari Market Buy agar Hemat Fee)".to_string(),
+            "Seluruh gerbang utama lolos! Tetap disiplin gunakan modal kecil bertahap (40% + 60%) dan pasang Cut Loss begitu order masuk.".to_string(),
+        )
+    } else if safety_score <= 42 || red_flags.len() >= 3 {
+        (
+            "avoid".to_string(),
+            "JANGAN MASUK — RISIKO MINUS TINGGI".to_string(),
+            "NO TRADE (Tahan Saldo Rupiah Anda)".to_string(),
+            format!(
+                "Tahan dulu! Baru pertimbangkan beli jika: (1) Tren 15m berhenti turun, (2) muncul candle hijau penutupan kuat melewati {}, dan (3) BTC/IDR berhenti melemah.",
+                pivot_str
+            ),
+        )
+    } else {
+        (
+            "wait".to_string(),
+            "TUNGGU KONFIRMASI — BELUM AMAN ENTRY".to_string(),
+            "PANTAU / ANTRE LIMIT DI SUPPORT BAWAH".to_string(),
+            format!(
+                "Belum cukup kuat untuk beli langsung. Tunggu harga mendekati {} & muncul candle pantulan hijau (Hammer / Engulfing) dengan tekanan beli > 58%.",
+                limit_entry_str
+            ),
+        )
+    };
+
+    // Susun Rencana Eksekusi Spesifik Anti-Minus
+    let mut action_plan = Vec::with_capacity(4);
+    if action == "buy" {
+        action_plan.push(format!(
+            "Gunakan LIMIT ORDER (Maker) — cicil 40% di harga saat ini dan antre 60% di area pullback ({}) agar tidak langsung minus oleh spread ({:.2}%).",
+            limit_entry_str, live_spread_pct
+        ));
+        action_plan.push(format!(
+            "Begitu order terisi, langsung pasang antrean jual TP 1 (+{:.1}%) untuk 50% koin agar cuan bersih menutup biaya Indodax ({:.2}%).",
+            deep.tp1_pct, total_cost_pct
+        ));
+        action_plan.push(format!(
+            "Wajib Cut Loss disiplin jika candle 5m tutup di bawah SL (-{:.1}%) — jangan pernah berharap harga balik tanpa batas rugi.",
+            deep.sl_pct
+        ));
+    } else {
+        action_plan.push(
+            "TIDAK MASUK = MENYELAMATKAN MODAL. Trader profesional lebih sering menunggu daripada klik beli setiap menit."
+                .to_string(),
+        );
+        action_plan.push(
+            "Buka tab 'Saran Buy Hari Ini' atau tunggu BTC/IDR stabil dulu — hindari scalping koin saat pasar Indodax didominasi merah."
+                .to_string(),
+        );
+        action_plan.push(format!(
+            "Selalu gunakan timeframe 5m (bukan 1m) dan pilih Limit Order agar biaya awal Anda tidak langsung tergerus -{:.2}% (Spread + Fee).",
+            total_cost_pct
+        ));
+    }
+
+    TradeAdvisor {
+        action,
+        action_label,
+        safety_score,
+        order_type,
+        mtf_trend_15m,
+        mtf_summary,
+        candle_pattern,
+        candle_pattern_bias,
+        btc_change_24h,
+        indodax_green_pct,
+        live_spread_pct,
+        total_cost_pct,
+        news_sentiment: news_sentiment.to_string(),
+        news_headline,
+        news_note,
+        red_flags,
+        green_flags,
+        wait_condition,
+        action_plan,
     }
 }
 

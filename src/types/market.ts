@@ -147,6 +147,28 @@ export interface TradePlan {
   basis: string;
 }
 
+export interface TradeAdvisor {
+  action: 'avoid' | 'wait' | 'buy' | 'take_profit';
+  actionLabel: string;
+  safetyScore: number;
+  orderType: string;
+  mtfTrend15m: IndicatorBias;
+  mtfSummary: string;
+  candlePattern: string;
+  candlePatternBias: IndicatorBias;
+  btcChange24h: number;
+  indodaxGreenPct: number;
+  liveSpreadPct: number;
+  totalCostPct: number;
+  newsSentiment: IndicatorBias;
+  newsHeadline: string | null;
+  newsNote: string;
+  redFlags: string[];
+  greenFlags: string[];
+  waitCondition: string;
+  actionPlan: string[];
+}
+
 export interface MarketResponse {
   pair: string;
   symbol: string;
@@ -165,6 +187,7 @@ export interface MarketResponse {
   activity: MarketActivity;
   tradePlan?: TradePlan;
   deepAnalysis?: DeepAnalysis;
+  advisor?: TradeAdvisor;
   updatedAt: number;
 }
 

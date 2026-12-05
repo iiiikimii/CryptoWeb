@@ -93,7 +93,24 @@ export const SignalSummary: React.FC<SignalSummaryProps> = ({
     let label = 'TUNGGU DULU';
     const reasons: string[] = [];
 
-    if ((rsiValue !== null && rsiValue > 68) || isNearSellWall) {
+    // Selaraskan status utama dengan Filter Anti-Minus 6 Gerbang dari Rust bila tersedia
+    if (market.advisor) {
+      if (market.advisor.action === 'buy') {
+        verdict = 'buy';
+        label = 'SETUP VALID (BUY)';
+      } else if (market.advisor.action === 'take_profit') {
+        verdict = 'sell';
+        label = 'SIAP JUAL / TP';
+      } else if (market.advisor.action === 'avoid') {
+        verdict = 'sell';
+        label = 'JANGAN MASUK';
+      } else {
+        verdict = 'wait';
+        label = 'TUNGGU KONFIRMASI';
+      }
+      reasons.push(market.advisor.mtfSummary);
+      reasons.push(market.advisor.candlePattern);
+    } else if ((rsiValue !== null && rsiValue > 68) || isNearSellWall) {
       verdict = 'sell';
       label = 'SIAP JUAL / TP';
       if (rsiValue !== null && rsiValue > 68) {

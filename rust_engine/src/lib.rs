@@ -9,12 +9,15 @@ pub mod models;
 pub mod news;
 pub mod orderbook;
 
-use crate::indicators::{build_deep_analysis, calculate_ema, calculate_rsi_wilder};
+use crate::indicators::{
+    build_deep_analysis, build_trade_advisor, calculate_ema, calculate_rsi_wilder,
+};
 use crate::indodax_client::{ClientError, IndodaxClient};
 use crate::models::{
     parse_value_to_f64, CandlePoint, DailyBuyPick, MarketResponse, OrderbookAnalysis, ScreenerCoin,
     ScreenerResponse, TradePlan, LIQUID_IDR_COINS,
 };
+use crate::news::{compute_indodax_green_pct, get_coin_news_sentiment};
 use crate::orderbook::{analyze_orderbook, analyze_trade_activity};
 use std::collections::HashMap;
 
@@ -226,12 +229,23 @@ pub async fn build_market_response(
 
     let client = IndodaxClient::new()?;
 
-    let (mut candles, depth, trades, summaries) = tokio::try_join!(
-        client.fetch_ohlcv(&pair_upper, &timeframe),
-        client.fetch_depth(&pair_lower),
-        client.fetch_trades(&pair_lower),
-        client.fetch_summaries(),
-    )?;
+    // Tarik data utama + Higher Timeframe 15m + Sentimen Berita Indodax secara paralel
+    let (main_res, candles_15m_res, news_signal) = tokio::join!(
+        async {
+            tokio::try_join!(
+                client.fetch_ohlcv(&pair_upper, &timeframe),
+                client.fetch_depth(&pair_lower),
+                client.fetch_trades(&pair_lower),
+                client.fetch_summaries(),
+            )
+        },
+        client.fetch_ohlcv(&pair_upper, "15"),
+        get_coin_news_sentiment(&pair_lower),
+    );
+
+    let (mut candles, depth, trades, summaries) = main_res?;
+    let candles_15m = candles_15m_res.unwrap_or_default();
+    let (news_sentiment, news_headline) = news_signal;
 
     let now_ts = IndodaxClient::now_unix_secs();
     let ticker = summaries.tickers.get(&ticker_key);
@@ -290,6 +304,47 @@ pub async fn build_market_response(
         &activity,
     );
 
+    // Hitung metrik makro Indodax (BTC 24j, Breadth % hijau, dan Spread Bid-Ask live)
+    let btc_last = summaries
+        .tickers
+        .get("btc_idr")
+        .map(|t| t.last)
+        .unwrap_or(0.0);
+    let btc_p24 = summaries
+        .prices_24h
+        .get("btcidr")
+        .map(parse_value_to_f64)
+        .unwrap_or(0.0);
+    let btc_change_24h = compute_change_pct(btc_last, btc_p24);
+    let indodax_green_pct = compute_indodax_green_pct(&summaries);
+
+    let live_spread_pct = ticker
+        .map(|t| {
+            if t.buy > 0.0 && t.sell > t.buy && last_price > 0.0 {
+                round2(((t.sell - t.buy) / last_price) * 100.0)
+            } else {
+                0.0
+            }
+        })
+        .unwrap_or(0.0);
+
+    let advisor = build_trade_advisor(
+        &symbol,
+        &timeframe,
+        last_price,
+        &candles,
+        &candles_15m,
+        &rsi,
+        &deep_analysis,
+        &orderbook,
+        &activity,
+        btc_change_24h,
+        indodax_green_pct,
+        live_spread_pct,
+        &news_sentiment,
+        news_headline,
+    );
+
     Ok(MarketResponse {
         pair: pair_lower,
         symbol,
@@ -308,6 +363,7 @@ pub async fn build_market_response(
         activity,
         trade_plan,
         deep_analysis,
+        advisor,
         updated_at: now_ts,
     })
 }
@@ -332,8 +388,9 @@ fn build_daily_buy_picks(
         if coin.last_price <= 0.0
             || coin.high_24h <= coin.low_24h
             || coin.low_24h <= 0.0
-            || coin.volume_24h_idr < 500_000_000.0
-            || coin.spread_pct > 1.2
+            || coin.volume_24h_idr < 750_000_000.0
+            || coin.spread_pct > 0.65
+            || coin.change_24h_percent < -6.0
         {
             continue;
         }

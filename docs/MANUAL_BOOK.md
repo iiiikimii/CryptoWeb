@@ -116,3 +116,25 @@ Sebelum memakai uang asli di aplikasi Indodax:
 4. Klik **Reset Saldo** kapan saja jika ingin mengulang latihan dari Rp 400.000.
 
 > **Tips:** Jika lupa arti istilah **RSI(14)**, **EMA 9 & 21**, **Buyer vs Seller Pressure**, **Tembok Beli/Jual**, atau **Harga BEP**, cukup klik/sentuh ikon tanda tanya **`?`** di samping istilah tersebut atau tekan tombol **Panduan** di bagian atas layar!
+
+---
+
+## 6. Kenapa Scalping Sering Minus & Cara Memakai Filter Anti-Minus (6 Gerbang)
+
+Jika saat mencoba trading sendiri hasilnya sering minus, hampir selalu penyebabnya adalah salah satu dari **5 jebakan klasik di Indodax** berikut — dan semuanya kini dicek otomatis oleh kartu **Filter Anti-Minus** di bagian atas tab `Chart & Analisis`:
+
+1. **Jebakan Biaya Awal (Spread + Fee 0,51%):**
+   - Jika Anda memakai *Market/Instant Buy* pada koin dengan spread `0,35%`, begitu order masuk Anda langsung **minus `-0,86%`** (`0,35% spread + 0,51% fee`).
+   - **Solusi:** Wajib gunakan **Limit Order (Maker)** antre di sisi Bid, dan jangan scalping koin dengan spread `> 0,30%`.
+2. **Menangkap Pisau Jatuh (*Falling Knife*):**
+   - RSI `< 30` **BUKAN** alasan otomatis untuk beli jika candle masih merah panjang beruntun dan tren 15 menit sedang turun keras.
+   - **Solusi:** Filter Anti-Minus kini mengecek **Tren Besar 15 Menit (MTF)** dan **Pola Candlestick** (*Hammer*, *Bullish Engulfing*, *3 Candle Merah Beruntun*). Tunggu candle hijau konfirmasi + RSI mulai melengkung naik!
+3. **Melawan Arah Bitcoin (BTC/IDR) & Pasar Indodax:**
+   - Saat `BTC/IDR` turun `-3%` lebih dan koin hijau di Indodax `< 30%`, hampir semua altcoin akan terseret turun.
+   - **Solusi:** Jika Filter Anti-Minus menampilkan status merah **`JANGAN MASUK — RISIKO MINUS TINGGI`**, tahan saldo Rupiah Anda — **tidak entry adalah cara terbaik melindungi modal**.
+4. **Mengabaikan Berita Negatif Koin:**
+   - Filter Anti-Minus otomatis memeriksa feed **Indodax Berita** & **Indodax Market Signal**. Jika ada headline negatif/waspada pada koin tersebut, sistem langsung memblokir sinyal beli.
+5. **Terjebak Noise Timeframe 1 Menit:**
+   - Di `1m`, pergerakan kecil sering terlihat seperti breakout padahal hanya gejolak 0,3% yang tidak cukup menutup fee `0,51%`.
+   - **Solusi:** Gunakan **timeframe `5m`** untuk eksekusi, cocokkan dengan **Tren 15m** di Filter Anti-Minus, dan latih dulu di **Paper Trading** sampai **Win Rate > 60%** sebelum memakai uang sungguhan!
+

@@ -21,6 +21,7 @@ import { DailyBuyPicks } from './components/analysis/DailyBuyPicks';
 import { DeepAnalysisPanel } from './components/analysis/DeepAnalysisPanel';
 import { OrderbookTranslator } from './components/analysis/OrderbookTranslator';
 import { SignalSummary } from './components/analysis/SignalSummary';
+import { TradeAdvisorCard } from './components/analysis/TradeAdvisorCard';
 import { PriceChart } from './components/chart/PriceChart';
 import { RsiPanel } from './components/chart/RsiPanel';
 import { BeginnerGuideModal } from './components/layout/BeginnerGuideModal';
@@ -269,6 +270,15 @@ export const App: React.FC = () => {
               baseAsset={activeCoin.baseAsset}
               isFavorite={isFavorite(selectedPair)}
               onToggleFavorite={() => toggleFavorite(selectedPair)}
+            />
+
+            <TradeAdvisorCard
+              advisor={market?.advisor}
+              symbol={market?.symbol ?? activeCoin.symbol}
+              onOpenNewsTab={() => {
+                setMainView('news');
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
             />
 
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">

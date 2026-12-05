@@ -11,7 +11,12 @@ use crate::models::{
 };
 use reqwest::Client;
 use std::collections::{HashMap, HashSet};
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
+
+/// Cache memori ringan 120 detik untuk berita Indodax agar `/api/market` tidak berulang kali
+/// mengunduh RSS pada setiap polling 1,5 detik.
+static NEWS_CACHE: OnceLock<Mutex<Option<(i64, Vec<NewsItem>)>>> = OnceLock::new();
 
 /// Kamus koin IDR aktif di Indodax untuk mendeteksi koin yang dibahas pada berita resmi Indodax.
 const NEWS_COIN_DICTIONARY: &[(&str, &str, &str, &[&str])] = &[
@@ -144,8 +149,13 @@ pub async fn build_news_response() -> Result<NewsResponse, ClientError> {
 
     articles.truncate(24);
 
-    let coin_calls = build_coin_calls(&articles);
+    // Simpan ke cache memori agar `/api/market` dapat membaca sentimen berita koin secara instan
     let updated_at = IndodaxClient::now_unix_secs();
+    if let Ok(mut guard) = NEWS_CACHE.get_or_init(|| Mutex::new(None)).lock() {
+        *guard = Some((updated_at, articles.clone()));
+    }
+
+    let coin_calls = build_coin_calls(&articles);
 
     Ok(NewsResponse {
         fear_greed: indodax_sentiment,
@@ -153,6 +163,124 @@ pub async fn build_news_response() -> Result<NewsResponse, ClientError> {
         articles,
         updated_at,
     })
+}
+
+/// Mengambil sentimen berita resmi Indodax terbaru untuk satu koin tertentu (misal `"solidr"`)
+/// menggunakan cache 120 detik + timeout pendek 2,5 detik agar tidak memperlambat `/api/market`.
+pub async fn get_coin_news_sentiment(pair_lower: &str) -> (String, Option<String>) {
+    let now = IndodaxClient::now_unix_secs();
+    let cached_articles = NEWS_CACHE
+        .get_or_init(|| Mutex::new(None))
+        .lock()
+        .ok()
+        .and_then(|g| {
+            g.as_ref()
+                .filter(|(ts, _)| now - *ts < 120)
+                .map(|(_, list)| list.clone())
+        });
+
+    let articles = if let Some(list) = cached_articles {
+        list
+    } else {
+        let Ok(client) = Client::builder()
+            .timeout(Duration::from_millis(2500))
+            .user_agent("Mozilla/5.0 (compatible; IndodaxPulse/1.0)")
+            .build()
+        else {
+            return ("neutral".to_string(), None);
+        };
+
+        let (berita_res, signal_res) = tokio::join!(
+            fetch_rss_feed(
+                &client,
+                "Indodax Berita",
+                "https://indodax.com/academy/category/berita/feed/"
+            ),
+            fetch_rss_feed(
+                &client,
+                "Indodax Market Signal",
+                "https://indodax.com/academy/category/market-signal/feed/"
+            ),
+        );
+
+        let mut fresh = Vec::new();
+        if let Ok(b) = berita_res {
+            fresh.extend(b);
+        }
+        if let Ok(s) = signal_res {
+            fresh.extend(s);
+        }
+        fresh.sort_by(|a, b| b.published_ts.cmp(&a.published_ts));
+
+        if !fresh.is_empty() {
+            if let Ok(mut guard) = NEWS_CACHE.get_or_init(|| Mutex::new(None)).lock() {
+                *guard = Some((now, fresh.clone()));
+            }
+        }
+        fresh
+    };
+
+    let base_upper = pair_lower.trim_end_matches("idr").to_ascii_uppercase();
+    let mut bull = 0usize;
+    let mut bear = 0usize;
+    let mut headline: Option<String> = None;
+
+    for art in &articles {
+        if art.mentioned_coins.iter().any(|c| c == &base_upper) {
+            if headline.is_none() {
+                headline = Some(art.title.clone());
+            }
+            if art.sentiment == "bullish" {
+                bull += 1;
+            } else if art.sentiment == "bearish" {
+                bear += 1;
+                // Prioritaskan menampilkan headline bernada peringatan bila ada
+                headline = Some(art.title.clone());
+            }
+        }
+    }
+
+    let sentiment = if bear > bull {
+        "bearish"
+    } else if bull > bear {
+        "bullish"
+    } else {
+        "neutral"
+    };
+
+    (sentiment.to_string(), headline)
+}
+
+/// Menghitung persentase koin IDR aktif Indodax yang sedang hijau (0–100) dari `/api/summaries`.
+pub fn compute_indodax_green_pct(summaries: &IndodaxSummariesRaw) -> u8 {
+    let mut green = 0.0_f64;
+    let mut total = 0.0_f64;
+    for (ticker_key, ticker) in &summaries.tickers {
+        let Some(base) = ticker_key.strip_suffix("_idr") else {
+            continue;
+        };
+        if STABLE_BASES.contains(&base) || ticker.last <= 0.0 || ticker.vol_idr < 10_000_000.0 {
+            continue;
+        }
+        let pair = format!("{}idr", base);
+        let p24 = summaries
+            .prices_24h
+            .get(&pair)
+            .map(parse_value_to_f64)
+            .unwrap_or(0.0);
+        if p24 <= 0.0 {
+            continue;
+        }
+        total += 1.0;
+        if ticker.last > p24 {
+            green += 1.0;
+        }
+    }
+    if total < 1.0 {
+        50
+    } else {
+        ((green / total) * 100.0).round().clamp(0.0, 100.0) as u8
+    }
 }
 
 /// Menghitung Indeks Sentimen Pasar (0–100) 100% langsung dari data live seluruh koin IDR
