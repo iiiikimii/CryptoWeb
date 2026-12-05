@@ -1,209 +1,138 @@
 # Dokumentasi Bedah Kode & Arsitektur (`CODEBASE_GUIDE.md`)
 
-Dokumen ini disusun sebagai panduan belajar lengkap bagi developer yang ingin memahami bagaimana arsitektur **Hybrid Rust (Vercel Serverless) + React TypeScript** bekerja dari ujung ke ujung, mengapa struktur proyek dibagi dengan pola **Clean Architecture**, serta bagaimana algoritma keuangan (Wilder's RSI, EMA, dan deteksi Whale Wall) ditulis di Rust.
+Panduan belajar lengkap bagi developer yang ingin membedah arsitektur **Hybrid Rust (Vercel Native Serverless) + React TypeScript + Tailwind CSS** pada **IndodaxPulse**, memahami mengapa 100% data diambil secara eksklusif dari `https://indodax.com`, serta mempelajari rumus matematika seluruh 7 indikator teknikal di Rust.
 
 ---
 
-## 1. Diagram Alur Data (End-to-End Architecture)
+## 1. Diagram Alur Data (100% Sumber Resmi `indodax.com`)
 
-Berikut adalah perjalanan data sejak pengguna membuka browser hingga grafik candlestick dan indikator tampil secara real-time setiap 2 detik:
+Seluruh endpoint backend Rust berkomunikasi **hanya dengan domain resmi `https://indodax.com`** tanpa ketergantungan API bursa lain maupun data dummy:
 
 ```mermaid
 flowchart LR
-    subgraph Indodax["API Publik Indodax"]
-        A1["/tradingview/history_v2<br/>(OHLCV Candlestick)"]
-        A2["/api/depth/{pair}<br/>(Orderbook Bid/Ask)"]
-        A3["/api/trades/{pair}<br/>(Transaksi Terakhir)"]
-        A4["/api/summaries<br/>(Harga & Volume 24j)"]
+    subgraph Indodax["100% Sumber Resmi https://indodax.com"]
+        I1["/tradingview/history_v2<br/>(OHLCV Candlestick)"]
+        I2["/api/depth/{pair}<br/>(Orderbook Bid/Ask)"]
+        I3["/api/trades/{pair}<br/>(Transaksi Terakhir)"]
+        I4["/api/summaries<br/>(430+ Koin IDR & 24h/7d)"]
+        I5["/academy/category/berita/feed/<br/>/market-signal/feed/ & /academy/feed/<br/>(Berita Resmi Indodax ID)"]
     end
 
-    subgraph Vercel["Vercel Serverless + Edge CDN"]
-        CDN["Vercel Edge Cache<br/>s-maxage=1, swr=1"]
-        API["api/market.rs &<br/>api/screener.rs<br/>(HTTP Handler Tipis)"]
-        ENG["rust_engine Library<br/>- tokio::try_join!<br/>- RSI(14) Wilder f64<br/>- EMA(9) & EMA(21)<br/>- Whale Wall & Pressure"]
+    subgraph Vercel["Vercel Serverless Rust + Edge CDN"]
+        CDN["Edge Cache + Security Headers<br/>market/screener: 1s | news: 15s<br/>CSP, HSTS, X-Frame-Options"]
+        API["/api/market.rs<br/>/api/screener.rs<br/>/api/news.rs<br/>(HTTP Handler Tipis)"]
+        ENG["rust_engine Library<br/>- tokio::try_join! / join!<br/>- Live Candle Sync<br/>- 7 Indikator f64 + Entry Plan<br/>- Daily Picks + Sparklines<br/>- Indodax Sentiment & News Calls"]
     end
 
-    subgraph Browser["Frontend React + Vite (Browser)"]
-        HOOK["useMarketData.ts<br/>(Polling 2 dtk + AbortController)"]
-        UI["Komponen Single-Screen<br/>PriceChart, RsiPanel,<br/>OrderbookTranslator,<br/>Calculator, CoinRadar"]
+    subgraph Browser["Frontend React + Vite (Desktop, iOS & Android)"]
+        HOOKS["useMarketData (1,5s / 3s)<br/>useMarketNews (15s)<br/>useFavorites (localStorage)"]
+        UI["4-Tab Modern App Shell<br/>FavoritesBar, SignalSummary,<br/>PriceChart, RsiPanel, DeepAnalysis,<br/>Orderbook, Calc/Paper, NewsHub, CoinRadar"]
     end
 
-    Browser -->|"GET /api/market?pair=solidr&tf=1"| CDN
-    CDN -->|"Cache MISS (tiap ~1-2 dtk)"| API
+    Browser -->|"GET /api/market, /screener, /news"| CDN
+    CDN --> API
     API --> ENG
-    ENG <-->|"HTTP Paralel (rustls-tls)"| A1
-    ENG <-->|"HTTP Paralel (rustls-tls)"| A2
-    ENG <-->|"HTTP Paralel (rustls-tls)"| A3
-    ENG <-->|"HTTP Paralel (rustls-tls)"| A4
+    ENG <-->|"HTTP Paralel (rustls-tls)"| I1
+    ENG <-->|"HTTP Paralel (rustls-tls)"| I2
+    ENG <-->|"HTTP Paralel (rustls-tls)"| I3
+    ENG <-->|"HTTP Paralel (rustls-tls)"| I4
+    ENG <-->|"HTTP Paralel (rustls-tls)"| I5
     ENG -->|"JSON Ringkas (camelCase)"| API
     API --> CDN
-    CDN -->|"JSON + Cache-Control"| HOOK
-    HOOK --> UI
+    CDN --> HOOKS
+    HOOKS --> UI
 ```
-
-### Mengapa Menggunakan Arsitektur Hybrid Rust + Vercel CDN Cache?
-1. **Menghindari CORS & Beban CPU Browser:** Browser tidak bisa langsung memanggil beberapa endpoint Indodax secara bebas tanpa kendala CORS, dan menghitung ratusan candle + parsing orderbook mentah lebih bersih serta konsisten jika dikerjakan sekali di backend Rust.
-2. **Eksekusi Paralel dengan `tokio::try_join!`:** Di `rust_engine/src/lib.rs`, keempat endpoint Indodax (`OHLCV`, `Depth`, `Trades`, `Summaries`) ditarik secara **serentak (concurrent)**, bukan berurutan. Waktu tunggu total sama dengan endpoint paling lambat saja, bukan jumlah keempatnya.
-3. **Perlindungan Rate-Limit dengan `Cache-Control: s-maxage=1, stale-while-revalidate=1`:** Jika ada 500 pengguna memantau `SOL/IDR` bersamaan dengan polling tiap 2 detik, Edge CDN Vercel cukup memanggil serverless Rust & API Indodax **1 kali per detik** lalu membagikan hasil JSON ringkas tersebut ke semua pengguna.
 
 ---
 
-## 2. Bedah Struktur Folder & Tanggung Jawab Setiap File
+## 2. Struktur Folder & Tanggung Jawab File (Clean Architecture)
 
-Proyek menerapkan **Clean Architecture** — memisahkan *transport layer* (HTTP Vercel), *domain/engine layer* (kalkulasi matematika & API Indodax), dan *presentation layer* (React UI):
+Proyek memisahkan lapisan **HTTP Transport (`/api`)**, **Domain & Matematika (`/rust_engine`)**, **Aset Publik (`/public`)**, dan **UI Presentation (`/src`)**:
 
-### A. Konfigurasi Root
-- [`Cargo.toml`](../Cargo.toml) — Mendefinisikan satu library inti (`[lib] name = "rust_engine"`) dan dua target binary serverless (`[[bin]] market` dan `[[bin]] screener`). Menggunakan `reqwest` dengan fitur `rustls-tls` (tanpa OpenSSL C-library) dan `tokio` minimal (`macros`, `rt-multi-thread`) agar proses kompilasi di server Vercel cepat.
-- [`vercel.json`](../vercel.json) — Mengatur build frontend Vite (`dist/`), batas durasi fungsi Rust (`api/**/*.rs`), header CDN `Cache-Control`, serta aturan SPA rewrite yang tidak membajak rute `/api/*`.
-- [`package.json`](../package.json) — Mengelola dependensi React 18, TypeScript, Tailwind CSS, `lightweight-charts` v4, dan `lucide-react`.
+### A. Konfigurasi & Aset Root
+- [`Cargo.toml`](../Cargo.toml) — Mendefinisikan `[lib] name = "rust_engine"` dan 3 binary serverless (`api/market.rs`, `api/screener.rs`, `api/news.rs`) dengan crate ringan (`reqwest` fitur `rustls-tls`, `tokio` minimal, `serde`, `serde_json`, `vercel_runtime = "2"`).
+- [`vercel.json`](../vercel.json) — Mengatur build Vite (`dist/`), batas durasi fungsi Rust (`maxDuration: 10`), header keamanan produksi (`CSP`, `HSTS`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `Permissions-Policy`), serta aturan CDN `Cache-Control` (`1s` untuk harga/screener, `15s` untuk berita).
+- [`public/images/logo.jpg`](../public/images/logo.jpg) — Logo brand teroptimasi (512×512, ~34 KB) untuk Header, Footer, Favicon, dan ikon *Add to Home Screen* iOS/Android.
 
-### B. Entrypoint Vercel Serverless (`/api`)
-Sesuai aturan Clean Architecture, folder `/api` **tidak boleh berisi rumus matematika**. Ia hanya bertugas membaca HTTP Request, memanggil `rust_engine`, lalu membungkus hasilnya menjadi HTTP Response dengan header yang tepat:
-- [`api/market.rs`](../api/market.rs) — Handler `GET /api/market?pair=solidr&tf=1`. Mengurai query string, memanggil `rust_engine::build_market_response`, lalu mengembalikan status `200` (atau `502` jika Indodax gagal dijangkau).
-- [`api/screener.rs`](../api/screener.rs) — Handler `GET /api/screener`. Memanggil `rust_engine::build_screener_response` untuk menghasilkan daftar ringkas 12 koin IDR likuid.
+### B. Entrypoint Serverless Rust (`/api`)
+Setiap file di `/api` sangat tipis — hanya mengurai HTTP request, memanggil `rust_engine`, lalu mengembalikan `Response<ResponseBody>`:
+- [`api/market.rs`](../api/market.rs) — `GET /api/market?pair=solidr&tf=1` (Cache CDN `s-maxage=1, stale-while-revalidate=1`).
+- [`api/screener.rs`](../api/screener.rs) — `GET /api/screener` (mengembalikan seluruh 430+ koin IDR + Top 6 Saran Buy Harian).
+- [`api/news.rs`](../api/news.rs) — `GET /api/news` (Cache CDN `s-maxage=15, stale-while-revalidate=30`).
 
 ### C. Library Inti Rust (`/rust_engine/src`)
-- [`rust_engine/src/lib.rs`](../rust_engine/src/lib.rs) — Export seluruh modul, sanitasi input query (`sanitize_pair`, `sanitize_timeframe`), parser query ringan tanpa crate tambahan, dan orkestrator `build_market_response` serta `build_screener_response`.
-- [`rust_engine/src/models.rs`](../rust_engine/src/models.rs) — Menyimpan:
-  - Daftar konstanta `LIQUID_IDR_COINS` (12 koin likuid).
-  - Custom deserializer `deserialize_f64_from_any` & `deserialize_i64_from_any` (karena API Indodax sering mencampur angka JSON dengan string angka seperti `"0.051327"` dan `"1796433745"`).
-  - Struct DTO mentah Indodax dan struct DTO respons frontend berformat `camelCase`.
-- [`rust_engine/src/indodax_client.rs`](../rust_engine/src/indodax_client.rs) — Pembungkus `reqwest::Client` (timeout 6 detik) untuk 4 endpoint publik Indodax. Pada `fetch_ohlcv`, data ditarik mundur **320 candle** agar pemanasan (*warmup*) RSI Wilder akurat, lalu diurutkan menaik (`sort_by_key`) dan dideduplikasi (`dedup_by_key`) karena TradingView Lightweight Charts mewajibkan timestamp naik secara ketat.
-- [`rust_engine/src/indicators.rs`](../rust_engine/src/indicators.rs) — Implementasi murni `calculate_ema` dan `calculate_rsi_wilder` dengan presisi `f64` beserta unit test `#[cfg(test)]`.
-- [`rust_engine/src/orderbook.rs`](../rust_engine/src/orderbook.rs) — Implementasi `analyze_orderbook` (tekanan beli/jual + deteksi Whale Wall) dan `analyze_trade_activity` (kecepatan pasar 1 menit terakhir) beserta unit test.
+- [`rust_engine/src/models.rs`](../rust_engine/src/models.rs) — Seluruh struct DTO Indodax (dengan custom deserializer fleksibel angka/string) dan struct JSON respons frontend (`MarketResponse`, `DeepAnalysis`, `ScreenerResponse`, `DailyBuyPick`, `NewsResponse`, `NewsCoinCall`, `FearGreedData`).
+- [`rust_engine/src/indodax_client.rs`](../rust_engine/src/indodax_client.rs) — Fetcher HTTP (`reqwest` + `rustls-tls`, timeout 6 detik) ke 4 endpoint resmi `https://indodax.com`, termasuk pengurutan menaik & deduplikasi timestamp candle.
+- [`rust_engine/src/indicators.rs`](../rust_engine/src/indicators.rs) — Implementasi murni `f64` untuk seluruh 7 indikator teknikal + mesin skor konfluensi 0–100 + generator zona Entry Bertahap (40%/60%), TP1, TP2, SL (ATR), dan Classic Pivot Points (`S2`, `S1`, `P`, `R1`, `R2`).
+- [`rust_engine/src/orderbook.rs`](../rust_engine/src/orderbook.rs) — Analisis 25 antrean Bid/Ask berbasis Rupiah (`harga × volume`), deteksi Whale Wall (Support/Resistance terkuat), dan kecepatan transaksi 1 menit terakhir.
+- [`rust_engine/src/news.rs`](../rust_engine/src/news.rs) — Parser RSS murni Rust (tanpa crate XML tambahan) untuk 3 feed resmi Indodax (`Indodax Berita`, `Indodax Market Signal`, `Indodax Academy`), parser tanggal RFC-2822 (pengurutan *newest-first*), validasi ketat URL `http(s)://` anti-XSS, verifikasi koin terhadap `/api/summaries`, serta kalkulator **Indeks Sentimen Pasar Indodax (0–100)**.
+- [`rust_engine/src/lib.rs`](../rust_engine/src/lib.rs) — Sanitasi input ketat (`sanitize_pair` maks 20 karakter alfanumerik), sinkronisasi live ticker ke candle aktif terakhir (*live candle sync*), generator kurva `sparkline` 7-titik deterministik, sistem skor **Saran Buy Hari Ini**, dan orkestrator paralel `tokio::try_join!`.
 
 ### D. Frontend React + TypeScript (`/src`)
-- [`src/types/market.ts`](../src/types/market.ts) — Kontrak tipe TypeScript yang sinkron 1:1 dengan `rust_engine/src/models.rs` + daftar `SUPPORTED_COINS`.
-- [`src/utils/formatters.ts`](../src/utils/formatters.ts) — Formatter Rupiah cerdas yang otomatis mendeteksi skala harga (`Rp 853.714.000` untuk BTC vs `Rp 0,051327` untuk PEPE/SHIB), format ringkas (`M`/`Jt`/`Rb`), serta jam WIB (`Asia/Jakarta`).
-- [`src/hooks/useMarketData.ts`](../src/hooks/useMarketData.ts) — Custom hook polling rekursif (`setTimeout` setelah request selesai, bukan `setInterval` buta) dengan `AbortController`, timeout 9 detik, serta **cache data terakhir** (memori + `sessionStorage`). Jika API Indodax sedang lambat atau gagal, UI tidak akan kosong/crash melainkan menampilkan data terakhir dengan status `"Menyambungkan ulang..."`.
-- [`src/components/common/InfoTooltip.tsx`](../src/components/common/InfoTooltip.tsx) — Komponen tooltip edukasi `?` yang reusable (mendukung hover di desktop & tap di HP), dipasang pada label RSI(14), EMA 9 & 21, Buyer vs Seller Pressure, Tembok Beli/Jual, dan Harga BEP.
-- [`src/components/layout/Header.tsx`](../src/components/layout/Header.tsx) — Dropdown koin, ticker live 24j, tombol **"Panduan Pemula"**, dan status indikator `"Live via Rust Engine"` / `"Menyambungkan ulang..."`.
-- [`src/components/layout/BeginnerGuideModal.tsx`](../src/components/layout/BeginnerGuideModal.tsx) — Modal panduan ringkas langkah scalping 1-2-3 langsung di dalam aplikasi.
-- [`src/components/analysis/SignalSummary.tsx`](../src/components/analysis/SignalSummary.tsx) — Mesin kesimpulan sinyal di sisi frontend yang menggabungkan output Rust (`rsi.value`, `ema9`/`ema21`, `orderbook.buyerPressurePct`, `strongestSellWall`, dan `activity.level`) menjadi status **PELUANG BELI (BUY)**, **SIAP JUAL / TAKE PROFIT**, atau **TUNGGU DULU (WAIT)** + 3 checklist otomatis.
-- [`src/components/chart/PriceChart.tsx`](../src/components/chart/PriceChart.tsx) — Integrasi TradingView `lightweight-charts`, `ResizeObserver`, konversi sumbu waktu ke WIB (`+7 jam`), `priceFormat` dinamis, dan overlay EMA 9/21.
-- [`src/components/chart/RsiPanel.tsx`](../src/components/chart/RsiPanel.tsx) — Kartu RSI adaptif dengan *gauge bar* 0–30–70–100.
-- [`src/components/analysis/OrderbookTranslator.tsx`](../src/components/analysis/OrderbookTranslator.tsx) — Bar tekanan beli/jual, kartu Support & Resistance, dan badge kecepatan transaksi.
-- [`src/components/tools/PaperTradingSimulator.tsx`](../src/components/tools/PaperTradingSimulator.tsx) — Simulator Paper Trading (saldo virtual Rp 400.000, simulasi beli/jual potong fee `0,255%` per sisi, posisi berjalan real-time lintas koin via `screener`, riwayat latihan & Win Rate) yang dipersistensikan di `localStorage` (`indodax_paper_trading_v1`).
-- [`src/components/tools/ScalpingCalculator.tsx`](../src/components/tools/ScalpingCalculator.tsx) — Kalkulator BEP, TP (+1,5%), SL (-1,0%) bersih setelah fee dengan mode *Auto Live* / *Manual*.
-- [`src/components/screener/CoinRadar.tsx`](../src/components/screener/CoinRadar.tsx) — Tabel 12 koin likuid yang interaktif & responsif di layar HP.
-- [`src/App.tsx`](../src/App.tsx) — Menyusun seluruh komponen dalam grid responsif 12 kolom (8 kolom kiri ~65%, 4 kolom kanan ~35%, otomatis bertumpuk vertikal di mobile).
+- **Hooks:**
+  - [`src/hooks/useMarketData.ts`](../src/hooks/useMarketData.ts) — Polling cepat **1,5 detik** (`/api/market`) & **3 detik** (`/api/screener`), jeda otomatis saat tab di-background + wake instan (`visibilitychange` & `online`), serta fallback cache memori + `sessionStorage` (`reconnecting` tanpa blank screen).
+  - [`src/hooks/useMarketNews.ts`](../src/hooks/useMarketNews.ts) — Polling berita resmi Indodax tiap **15 detik** + cache `sessionStorage`.
+  - [`src/hooks/useFavorites.ts`](../src/hooks/useFavorites.ts) — Menyimpan daftar Koin Favorit di `localStorage` (`indodax_favorite_coins_v1`).
+- **Komponen UI Reusable & Proteksi:**
+  - [`src/components/common/ErrorBoundary.tsx`](../src/components/common/ErrorBoundary.tsx) — Penjaga anti-crash / anti-layar-kosong.
+  - [`src/components/common/InfoTooltip.tsx`](../src/components/common/InfoTooltip.tsx) — Tooltip `?` edukatif (hover desktop & tap mobile).
+  - [`src/components/common/Sparkline.tsx`](../src/components/common/Sparkline.tsx) — Grafik mini SVG Bezier halus untuk setiap koin.
+  - [`src/components/common/TokenAvatar.tsx`](../src/components/common/TokenAvatar.tsx) — Avatar identitas visual koin.
+- **Komponen Fitur Utama:**
+  - [`src/components/layout/Header.tsx`](../src/components/layout/Header.tsx) & [`BeginnerGuideModal.tsx`](../src/components/layout/BeginnerGuideModal.tsx) — Header dengan logo `logo.jpg`, Search Bar 430+ koin (shortcut `/`), dan modal panduan 1-2-3.
+  - [`src/components/screener/FavoritesBar.tsx`](../src/components/screener/FavoritesBar.tsx) — Kartu Koin Favorit di bagian paling atas halaman awal lengkap dengan grafik mini.
+  - [`src/components/analysis/SignalSummary.tsx`](../src/components/analysis/SignalSummary.tsx) — Hero koin aktif, kilas harga live hijau/merah, verdict (`PELUANG BELI` / `SIAP JUAL` / `TUNGGU DULU`), 3 checklist, dan TP/SL real-time.
+  - [`src/components/chart/PriceChart.tsx`](../src/components/chart/PriceChart.tsx) — Candlestick `lightweight-charts` (`attributionLogo: false`, `vertTouchDrag: false` agar bebas scroll-trap di HP) + garis **EMA 9 (Biru)**, **EMA 21 (Oranye)**, dan **EMA 50 (Ungu putus-putus)**.
+  - [`src/components/chart/RsiPanel.tsx`](../src/components/chart/RsiPanel.tsx) — Panel RSI(14) dengan grafik garis SVG 60 candle terakhir, batas putus-putus 30 & 70, serta legenda warna garis (**Hijau `< 30`**, **Biru `30–70`**, **Merah `> 70`**).
+  - [`src/components/analysis/DeepAnalysisPanel.tsx`](../src/components/analysis/DeepAnalysisPanel.tsx) — Skor Konfluensi (0–100), Entry Bertahap (40%/60%), TP1/TP2/SL, rincian 7 indikator, dan peta Pivot `S2–R2`.
+  - [`src/components/analysis/DailyBuyPicks.tsx`](../src/components/analysis/DailyBuyPicks.tsx) — Kartu Top 6 Saran Buy Hari Ini dengan grafik mini & TP/SL.
+  - [`src/components/analysis/OrderbookTranslator.tsx`](../src/components/analysis/OrderbookTranslator.tsx) — Bar tekanan beli/jual, Tembok Support/Resistance, & kecepatan 1 menit.
+  - [`src/components/tools/ScalpingCalculator.tsx`](../src/components/tools/ScalpingCalculator.tsx) & [`PaperTradingSimulator.tsx`](../src/components/tools/PaperTradingSimulator.tsx) — Dock tab Kalkulator BEP/TP/SL & Simulator Paper Trading Rp 400.000 (`localStorage`).
+  - [`src/components/news/MarketNewsHub.tsx`](../src/components/news/MarketNewsHub.tsx) — Jam Sesi Pasar Dunia WIB live, Sentimen Pasar Indodax, Calling Koin, & Feed Berita Resmi Indodax.
+  - [`src/components/screener/CoinRadar.tsx`](../src/components/screener/CoinRadar.tsx) — Tabel eksplorasi 430+ koin IDR Indodax dengan grafik mini di tiap baris.
 
 ---
 
-## 3. Bedah Algoritma Inti di Rust
+## 3. Bedah Rumus Matematika di Rust (`rust_engine/src/`)
 
-### A. Rumus RSI(14) Metode Wilder's Smoothing (`rust_engine/src/indicators.rs`)
+### A. RSI(14) Wilder's Smoothing (`indicators.rs`)
+1. $\Delta_i = \text{Close}_i - \text{Close}_{i-1}$, $\text{Gain}_i = \max(\Delta_i, 0)$, $\text{Loss}_i = \max(-\Delta_i, 0)$.
+2. Rata-rata awal ($N = 14$): $\text{AvgGain}_{14} = \frac{1}{14}\sum_{i=1}^{14}\text{Gain}_i$, $\text{AvgLoss}_{14} = \frac{1}{14}\sum_{i=1}^{14}\text{Loss}_i$.
+3. Smoothing Wilder untuk $i > 14$:
+   $$\text{AvgGain}_i = \frac{\text{AvgGain}_{i-1}(N-1) + \text{Gain}_i}{N}, \quad \text{AvgLoss}_i = \frac{\text{AvgLoss}_{i-1}(N-1) + \text{Loss}_i}{N}$$
+4. $\text{RS}_i = \frac{\text{AvgGain}_i}{\text{AvgLoss}_i}$, $\text{RSI}_i = 100 - \frac{100}{1 + \text{RS}_i}$.
 
-Mengapa kita **tidak** memakai rata-rata biasa (SMA) untuk RSI? Karena standar TradingView dan mayoritas platform chart menggunakan **Wilder's Running Moving Average (RMA)** yang lebih halus dan konsisten terhadap gejolak candle tunggal.
+### B. EMA(9), EMA(21), EMA(50) & MACD(12, 26, 9) (`indicators.rs`)
+- Multiplier EMA: $k = \frac{2}{N + 1}$, lalu $\text{EMA}_t = (\text{Close}_t - \text{EMA}_{t-1}) \cdot k + \text{EMA}_{t-1}$.
+- MACD: $\text{MACD} = \text{EMA}_{12} - \text{EMA}_{26}$, $\text{Signal} = \text{EMA}_9(\text{MACD})$, $\text{Histogram} = \text{MACD} - \text{Signal}$.
 
-Langkah-langkah di fungsi `calculate_rsi_wilder`:
-1. **Hitung selisih harga penutupan** antara candle ke-$i$ dan candle sebelumnya:
-   $$\Delta_i = \text{Close}_i - \text{Close}_{i-1}$$
-   $$\text{Gain}_i = \max(\Delta_i, 0), \quad \text{Loss}_i = \max(-\Delta_i, 0)$$
-2. **Inisialisasi (periode awal $N = 14$):**
-   $$\text{AvgGain}_{14} = \frac{1}{14}\sum_{i=1}^{14}\text{Gain}_i, \quad \text{AvgLoss}_{14} = \frac{1}{14}\sum_{i=1}^{14}\text{Loss}_i$$
-3. **Wilder's Smoothing untuk setiap candle berikutnya ($i > 14$):**
-   $$\text{AvgGain}_i = \frac{\text{AvgGain}_{i-1} \times (N - 1) + \text{Gain}_i}{N}$$
-   $$\text{AvgLoss}_i = \frac{\text{AvgLoss}_{i-1} \times (N - 1) + \text{Loss}_i}{N}$$
-4. **Konversi ke skala 0–100:**
-   $$\text{RS}_i = \frac{\text{AvgGain}_i}{\text{AvgLoss}_i}, \quad \text{RSI}_i = 100 - \frac{100}{1 + \text{RS}_i}$$
-   *(Kasus khusus di kode: jika `avg_loss == 0` dan `avg_gain > 0`, maka RSI = `100.0`; jika keduanya `0`, maka RSI = `50.0` agar tidak pernah menghasilkan `NaN`).*
+### C. Bollinger Bands(20, 2σ), VWAP, ATR(14) & Pivot Points (`indicators.rs`)
+- **Bollinger Bands:** $\text{Middle} = \text{SMA}_{20}$, $\text{Upper} = \text{Middle} + 2\sigma$, $\text{Lower} = \text{Middle} - 2\sigma$.
+- **VWAP (60 candle):** $\text{VWAP} = \frac{\sum (\frac{H+L+C}{3} \times \text{Vol})}{\sum \text{Vol}}$.
+- **ATR(14):** Rata-rata dari $\text{TR}_i = \max(H_i - L_i, |H_i - C_{i-1}|, |L_i - C_{i-1}|)$ — digunakan otomatis untuk menyesuaikan jarak Stop Loss & Take Profit tiap koin agar tidak terlalu sempit pada koin volatil.
+- **Classic Pivot:** $P = \frac{H_{24}+L_{24}+C}{3}$, $R_1 = 2P - L_{24}$, $S_1 = 2P - H_{24}$, $R_2 = P + (H_{24}-L_{24})$, $S_2 = P - (H_{24}-L_{24})$.
 
-**Mengapa kita menarik 320 candle di `indodax_client.rs`?**
-Karena Wilder's Smoothing bersifat rekursif (bergantung pada nilai sebelumnya). Semakin panjang periode pemanasan (*warmup*, idealnya minimal 10×–20× periode 14), semakin presisi nilai RSI terakhir agar cocok persis dengan tampilan chart TradingView.
+### D. Indeks Sentimen Pasar Indodax (`news.rs`)
+Dihitung 100% dari `/api/summaries` seluruh koin IDR aktif (non-stablecoin, volume $\ge$ Rp 10 Juta):
+$$\text{Sentimen} = 65 \times \left(\frac{\text{Jumlah Koin Hijau}}{\text{Total Koin Aktif}}\right) + 35 \times \text{clamp}\left(\frac{\overline{\Delta_{24j,\text{berbobot vol}}} + 10}{20}, 0, 1\right)$$
 
-### B. Rumus EMA(9) dan EMA(21) (`rust_engine/src/indicators.rs`)
-
-1. Titik awal EMA ke-$N$ dihitung dari rata-rata biasa (SMA) dari $N$ candle pertama.
-2. Faktor pembobot (*multiplier*):
-   $$k = \frac{2}{N + 1}$$
-   - Untuk EMA(9): $k = 2 / 10 = 0{,}20$ (lebih cepat bereaksi terhadap harga baru).
-   - Untuk EMA(21): $k = 2 / 22 \approx 0{,}0909$ (lebih halus mengikuti tren).
-3. Iterasi setiap candle berikutnya:
-   $$\text{EMA}_t = (\text{Close}_t - \text{EMA}_{t-1}) \times k + \text{EMA}_{t-1}$$
-
-### C. Deteksi Whale Wall & Buyer/Seller Pressure (`rust_engine/src/orderbook.rs`)
-
-Endpoint `/api/depth/{pair}` Indodax mengembalikan ratusan level antrean `[harga, volume_koin]`. Di fungsi `analyze_orderbook(&depth, 25)`:
-
-1. Kita hanya mengambil **25 antrean teratas** (`.iter().take(25)`) karena order yang terlalu jauh dari harga pasar jarang memengaruhi pergerakan scalping 1–5 menit.
-2. Setiap level antrean dikonversi menjadi **nilai Rupiah murni**:
-   $$\text{NilaiIDR} = \text{Harga} \times \text{VolumeKoin}$$
-3. **Deteksi Whale Wall (Tembok Paus):**
-   - Di sisi **Bid (Beli)**, level dengan `NilaiIDR` terbesar ditandai sebagai `strongest_buy_wall` (**Support**).
-   - Di sisi **Ask (Jual)**, level dengan `NilaiIDR` terbesar ditandai sebagai `strongest_sell_wall` (**Resistance**).
-4. **Persentase Tekanan Beli vs Jual:**
-   $$\text{BuyerPressure\%} = \frac{\sum \text{BidIDR}}{\sum \text{BidIDR} + \sum \text{AskIDR}} \times 100\%$$
-   $$\text{SellerPressure\%} = 100\% - \text{BuyerPressure\%}$$
-
-### D. Kecepatan Transaksi 1 Menit Terakhir (`rust_engine/src/orderbook.rs`)
-
-Fungsi `analyze_trade_activity` memfilter seluruh transaksi dari `/api/trades/{pair}` yang memiliki `date >= now_ts - 60`, memisahkan jumlah transaksi beli vs jual, lalu mengklasifikasikannya:
-- `0 – 5` transaksi/menit -> `"Sepi"` (`level: "quiet"`)
-- `6 – 20` transaksi/menit -> `"Normal"` (`level: "normal"`)
-- `> 20` transaksi/menit -> `"Ramai (Cocok Scalping)"` (`level: "busy"`)
-
-### E. Logika Frontend: Signal Summary & Paper Trading Simulator
-
-Kedua fitur edukasi pemula ini berjalan sepenuhnya di sisi Frontend React dengan memanfaatkan JSON ringkas yang sudah dikirim backend Rust (sehingga **tidak menambah satu pun request tambahan** ke Indodax maupun Vercel Serverless):
-
-1. **Kesimpulan Sinyal Otomatis (`src/components/analysis/SignalSummary.tsx`):**
-   - **SIAP JUAL / TAKE PROFIT:** Dipicu jika `rsi.value > 68` **atau** jarak harga live ke `strongestSellWall.price` $\le 0{,}8\%$.
-   - **PELUANG BELI (BUY):** Dipicu jika `rsi.value < 32`, `buyerPressurePct > 55%`, dan `activity.level !== 'quiet'`.
-   - **TUNGGU DULU (WAIT):** Kondisi selain di atas (RSI netral `32–68`, tekanan beli belum dominan, atau pasar sedang `"Sepi"`).
-   - **3 Checklist Otomatis:** Mengevaluasi `RSI < 32`, `activity.level !== 'quiet'`, dan ruang profit menuju Resistance $\ge 0{,}8\%$ (melampaui fee round-trip Indodax `0,51%`).
-
-2. **Paper Trading Simulator (`src/components/tools/PaperTradingSimulator.tsx`):**
-   - Menyimpan objek `{ balanceIdr, position, history }` pada `window.localStorage` dengan kunci `indodax_paper_trading_v1`.
-   - Menggunakan biaya simulasi `PER_SIDE_FEE_RATE = 0.0051 / 2` (`0,255%`) saat **Simulasi Beli** dan **Simulasi Jual**, sehingga PnL latihan mencerminkan kondisi fee riil Indodax.
-   - Jika pengguna membuka posisi pada `SOL/IDR` lalu berpindah melihat grafik `BTC/IDR`, harga live `SOL/IDR` untuk kartu *Posisi Berjalan* otomatis diambil dari data polling `/api/screener` agar kalkulasi PnL tidak terhenti.
-
-3. **Ketahanan Error & Caching (`src/hooks/useMarketData.ts`):**
-   - Setiap respons `/api/market` yang sukses disimpan ke `Map` memori dan `sessionStorage`.
-   - Jika request berikutnya gagal atau melebihi batas waktu (`9 detik`), hook mempertahankan data terakhir dan mengubah `connectionState` menjadi `'reconnecting'` (`"Menyambungkan ulang..."`) tanpa menghapus grafik atau menyebabkan crash.
+### E. Whale Wall & Buyer/Seller Pressure (`orderbook.rs`)
+Mengambil 25 antrean teratas Bid dan Ask, mengalikan `harga × volume_koin` menjadi nilai Rupiah murni, lalu mencari nilai Rupiah terbesar di Bid sebagai **Support (Tembok Beli)** dan di Ask sebagai **Resistance (Tembok Jual)**.
 
 ---
 
-## 4. Panduan Menambah Koin IDR Baru Secara Mandiri
+## 4. Cara Menyesuaikan atau Mengembangkan Sendiri
 
-Misalkan Anda ingin menambahkan **Toncoin (`TON/IDR`)** atau **Polygon (`POL/IDR`)** ke Dropdown Header dan Tabel Radar Koin Aktif. Anda hanya perlu memperbarui **2 file**!
+### A. Menambah Koin Baru ke Radar Berita Indodax
+Seluruh **430+ koin IDR Indodax** sudah otomatis muncul di Search Bar, Watchlist Favorit, Saran Buy Hari Ini, dan Tabel Semua Koin tanpa perlu edit kode manual.
+Jika ingin menambah kata kunci deteksi koin baru di **Calling Koin dari Berita**, cukup tambahkan 1 baris di `NEWS_COIN_DICTIONARY` pada [`rust_engine/src/news.rs`](../rust_engine/src/news.rs) — kode akan otomatis memverifikasi apakah pair tersebut aktif di Indodax `/api/summaries`.
 
-### Langkah 1: Pastikan Kode Pair Tersedia di Indodax
-Buka `https://indodax.com/api/summaries` di browser, lalu cari kode ticker koin yang diinginkan (contoh: `ton_idr`).
-- `ticker_key`: `"ton_idr"`
-- `pair`: `"tonidr"` (tanpa garis bawah)
-- `symbol`: `"TON/IDR"`
-- `base_asset`: `"TON"`
+### B. Mengubah Kecepatan Polling Real-Time
+- Ubah `MARKET_POLL_INTERVAL_MS` (`1500`) dan `SCREENER_POLL_INTERVAL_MS` (`3000`) di [`src/hooks/useMarketData.ts`](../src/hooks/useMarketData.ts).
+- Ubah `NEWS_POLL_MS` (`15000`) di [`src/hooks/useMarketNews.ts`](../src/hooks/useMarketNews.ts) dan sesuaikan `s-maxage` di [`vercel.json`](../vercel.json).
 
-### Langkah 2: Tambahkan di Backend Rust (`rust_engine/src/models.rs`)
-Buka `rust_engine/src/models.rs` dan tambahkan 1 baris baru di array `LIQUID_IDR_COINS`:
-
-```rust
-pub const LIQUID_IDR_COINS: &[CoinMeta] = &[
-    // ... 12 koin yang sudah ada ...
-    CoinMeta {
-        pair: "tonidr",
-        ticker_key: "ton_idr",
-        symbol: "TON/IDR",
-        base_asset: "TON",
-        fallback_name: "Toncoin",
-    },
-];
-```
-
-### Langkah 3: Tambahkan di Frontend TypeScript (`src/types/market.ts`)
-Buka `src/types/market.ts` dan tambahkan 1 baris yang sama di array `SUPPORTED_COINS`:
-
-```ts
-export const SUPPORTED_COINS: CoinOption[] = [
-  // ... 12 koin yang sudah ada ...
-  { pair: 'tonidr', symbol: 'TON/IDR', baseAsset: 'TON', name: 'Toncoin' },
-];
-```
-
-### Langkah 4: Uji & Deploy Ulang
-```bash
-npm run build
-vercel --prod
-```
-Koin baru akan otomatis muncul di dropdown Header, tabel Radar Koin Aktif, grafik Candlestick + EMA/RSI, Orderbook Translator, hingga Kalkulator Scalping — lengkap dengan penyesuaian presisi desimal Rupiah otomatis!
+### C. Optimasi Mobile iOS & Android yang Diterapkan
+- `viewport-fit=cover` + `.safe-top` / `.safe-bottom` di `index.html` & `src/index.css` untuk layar poni (*notch*) iPhone dan bar gestur Android.
+- Font input `text-[16px] sm:text-sm` untuk mencegah *auto-zoom* pada Safari iOS.
+- `handleScroll: { vertTouchDrag: false }` di `PriceChart.tsx` agar halaman di HP tetap lancar di-scroll melewati grafik.
+- Bottom Navigation Bar tetap (`md:hidden`) di `App.tsx` untuk kenyamanan navigasi satu tangan.

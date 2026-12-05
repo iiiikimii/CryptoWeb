@@ -1,143 +1,96 @@
-# Indodax Crypto Scalping Dashboard (Hybrid Rust + React)
+# IndodaxPulse — Crypto Analysis, Scalping & Real-Time News Terminal
 
-Dashboard web **real-time** untuk membantu trader memantau dan menganalisis peluang scalping pasangan **IDR di Indodax** secara cepat dalam satu layar (*Single-Screen Dark Mode*).
+Aplikasi web real-time untuk analisis teknikal mendalam, scalping, simulasi paper trading, dan pemantauan berita crypto resmi — **100% bersumber langsung dari `https://indodax.com`** tanpa data dummy dan tanpa API bursa luar.
 
-Aplikasi ini menggunakan arsitektur **Hybrid Serverless** dengan prinsip **Clean Architecture**:
-- **Backend Engine (Rust di Vercel Serverless Functions):** Menarik data live dari API publik Indodax secara paralel (`tokio::try_join!`), menghitung **RSI(14) Wilder's Smoothing**, **EMA(9)**, **EMA(21)**, analisis **Orderbook 25 antrean teratas (Whale Wall & Buyer/Seller Pressure)**, serta **Kecepatan Transaksi 1 menit terakhir** dengan presisi `f64` tanpa data dummy.
-- **Frontend (React + TypeScript + Tailwind CSS + Vite):** Menampilkan grafik candlestick **TradingView Lightweight Charts**, panel RSI pintar berbahasa Indonesia, Orderbook Translator, Kalkulator Scalping Indodax (otomatis menghitung BEP, TP, SL bersih setelah fee), dan Radar 12 Koin IDR Likuid.
+Dibangun dengan arsitektur **Hybrid Serverless Clean Architecture**:
+- **Backend Rust (Vercel Native Serverless Functions):** 3 endpoint super cepat (`/api/market`, `/api/screener`, `/api/news`) yang menarik data live Indodax secara paralel (`tokio::try_join!` / `tokio::join!`), melakukan sinkronisasi *live candle*, menghitung 7 indikator teknikal (`f64`), menyaring Top 6 Saran Buy Harian, dan mengurai berita resmi Indodax.
+- **Frontend React + TypeScript + Tailwind CSS (Vite):** Antarmuka modern 4-tab yang responsif untuk Desktop, iOS Safari, dan Android Chrome (lengkap dengan Bottom Navigation Bar & siap *Add to Home Screen*).
 
 ---
 
 ## Fitur Utama
 
-1. **Grafik Candlestick Real-Time + EMA 9 & EMA 21** — Mendukung pergantian timeframe cepat (`1m`, `3m`, `5m`) serta penyesuaian presisi desimal otomatis (akurat untuk koin besar seperti BTC hingga koin receh seperti PEPE & SHIB).
-2. **Panel RSI(14) Pintar** — Menggunakan metode Wilder's Smoothing di Rust dengan pewarnaan otomatis: Hijau (`< 30` Oversold), Merah (`> 70` Overbought), dan Netral (`30–70`).
-3. **Orderbook Translator** — Mengubah 25 level antrean Bid/Ask Indodax menjadi *progress bar* Tekanan Beli vs Jual, kartu Tembok Beli (Support) & Tembok Jual (Resistance) terkuat, serta badge kecepatan pasar (`Sepi`, `Normal`, `Ramai`).
-4. **Kalkulator Scalping Indodax** — Menghitung Harga BEP (Impas), Target Profit (`+1,5%`), dan Batas Cut Loss (`-1,0%`) lengkap dengan estimasi Rupiah bersih setelah potongan fee beli + jual + pajak (`0,51%`).
-5. **Radar Koin Aktif** — Memantau 12 koin IDR paling likuid di Indodax (`BTC`, `SOL`, `XRP`, `ETH`, `DOGE`, `PEPE`, `SUI`, `ADA`, `AVAX`, `SHIB`, `BNB`, `TRX`) yang bisa diklik langsung untuk berpindah grafik.
-6. **Hemat Kuota Vercel & Anti Rate-Limit Indodax** — Setiap endpoint Rust mengirim header `Cache-Control: s-maxage=1, stale-while-revalidate=1`, sehingga meskipun banyak pengguna melakukan polling tiap 2 detik, Edge CDN Vercel menyatukan permintaan dan melindungi kuota API.
+1. **Seluruh 430+ Koin IDR Indodax + Grafik Mini:** Pencarian instan dari Header (shortcut `/`) maupun tab **Semua Koin**, filter *Favorit / Top Gainers / Top Losers / Volume Tertinggi*, dan mini sparkline chart pada setiap koin.
+2. **Koin Favorit di Halaman Awal:** Sematkan koin pilihan Anda dengan 1 klik bintang untuk tampil sebagai deretan kartu live (harga + 24j % + grafik mini) di bagian paling atas halaman awal (`localStorage`).
+3. **Grafik Candlestick + 7 Indikator Profesional & Entry Bertahap:**
+   - Grafik Candlestick (`1m`, `3m`, `5m`) dengan **EMA 9 (Biru)**, **EMA 21 (Oranye)**, dan **EMA 50 (Ungu putus-putus)**.
+   - **Panel Garis RSI(14)** (Hijau `< 30`, Biru `30–70`, Merah `> 70`) lengkap dengan kurva 60 candle terakhir & legenda warna jelas.
+   - **Skor Konfluensi (0–100)** dari **RSI(14), EMA 9/21/50, MACD(12,26,9), Bollinger Bands(20,2σ), VWAP, StochRSI, ATR(14), RVOL, & Pivot Classic (`S2–R2`)**, lengkap dengan **Entry Bertahap (40%/60%)**, **TP1**, **TP2**, dan **SL**.
+4. **Saran Buy Hari Ini:** Peringkat otomatis koin paling likuid & potensial hari ini di Indodax lengkap dengan Entry Live, Take Profit (+% gross & net setelah fee `0,51%`), Stop Loss, dan rasio Risk/Reward.
+5. **Orderbook Translator, Kalkulator Scalping & Paper Trading:** Analisis 25 antrean teratas (Buyer/Seller Pressure & Tembok Support/Resistance), Kalkulator BEP/TP/SL bersih potong fee `0,51%`, serta Simulator Paper Trading saldo virtual Rp 400.000 + Win Rate.
+6. **Berita Resmi Indodax & Jam Sesi Pasar Dunia (WIB):** Auto-update tiap 15 detik dari *Indodax Berita*, *Indodax Market Signal*, dan *Indodax Academy*, Sentimen Pasar Indodax (0–100), Calling Koin, serta jam buka/tutup sesi Asia, London, dan Wall Street dalam WIB.
+7. **Keamanan & Ketahanan Produksi:** Header keamanan lengkap (`CSP`, `HSTS`, `X-Frame-Options: DENY`, `nosniff`), validasi anti-XSS pada tautan berita, React `ErrorBoundary`, dan fallback cache (`Menyambungkan ulang...`).
 
 ---
 
-## Teknologi yang Digunakan
-
-| Lapisan | Teknologi |
-| :--- | :--- |
-| **Backend Serverless** | Rust (Edition 2021), `vercel_runtime` v2, `tokio`, `reqwest` (`rustls-tls`), `serde`, `serde_json` |
-| **Frontend UI** | React 18, TypeScript, Vite 6, Tailwind CSS 3, `lucide-react` |
-| **Grafik Keuangan** | `lightweight-charts` v4 (TradingView) |
-| **Hosting & CDN** | Vercel (Native Rust Runtime + Static Edge CDN) |
-
----
-
-## Struktur Proyek (Clean Architecture)
+## Struktur Proyek
 
 ```text
 indodax-scalping-dashboard/
-├── api/                          # Entrypoint Vercel Serverless Functions (Hanya handler HTTP)
-│   ├── market.rs                 # Endpoint GET /api/market?pair=solidr&tf=1
-│   └── screener.rs               # Endpoint GET /api/screener
-├── rust_engine/                  # Library inti Rust (Logika bisnis & API client terpisah)
-│   └── src/
-│       ├── lib.rs                # Export modul utama & orkestrator endpoint
-│       ├── models.rs             # Struct JSON (Indodax & Frontend) + daftar 12 koin
-│       ├── indodax_client.rs     # Fetcher HTTP asinkron ke API publik Indodax
-│       ├── indicators.rs         # Algoritma RSI(14) Wilder's Smoothing & EMA(9, 21)
-│       └── orderbook.rs          # Kalkulasi Buyer/Seller Pressure, Whale Wall & Kecepatan Pasar
-├── src/                          # Frontend React + TypeScript
+├── api/                          # Entrypoint Vercel Serverless Functions (Rust)
+│   ├── market.rs                 # GET /api/market?pair=solidr&tf=1 (Cache CDN 1s)
+│   ├── screener.rs               # GET /api/screener (430+ koin IDR + Saran Buy Harian)
+│   └── news.rs                   # GET /api/news (Berita resmi Indodax + Sentimen, Cache 15s)
+├── public/
+│   └── images/logo.jpg           # Logo brand & favicon teroptimasi
+├── rust_engine/src/              # Library inti Rust (Clean Architecture)
+│   ├── lib.rs                    # Orkestrator, live candle sync, daily picks, sparklines
+│   ├── models.rs                 # Struct DTO Indodax & Frontend JSON
+│   ├── indodax_client.rs         # HTTP client async (reqwest + rustls-tls) ke indodax.com
+│   ├── indicators.rs             # 7 indikator teknikal f64 + Skor Konfluensi + Entry Plan
+│   ├── orderbook.rs              # Analisis 25 level depth & kecepatan transaksi 1m
+│   └── news.rs                   # Parser RSS resmi Indodax + Sentimen Pasar Indodax
+├── src/                          # Frontend React + TypeScript + Tailwind CSS
 │   ├── components/
-│   │   ├── layout/Header.tsx
-│   │   ├── chart/PriceChart.tsx
-│   │   ├── chart/RsiPanel.tsx
-│   │   ├── analysis/OrderbookTranslator.tsx
-│   │   ├── tools/ScalpingCalculator.tsx
-│   │   └── screener/CoinRadar.tsx
-│   ├── hooks/useMarketData.ts    # Polling 2 detik + AbortController + error handling
-│   ├── types/market.ts           # Interface TypeScript sinkron dengan models.rs
-│   ├── utils/formatters.ts       # Formatter Rupiah (presisi BTC s/d PEPE/SHIB)
+│   │   ├── analysis/             # SignalSummary, DeepAnalysisPanel, DailyBuyPicks, OrderbookTranslator
+│   │   ├── chart/                # PriceChart (EMA 9/21/50), RsiPanel (Garis RSI + Legenda)
+│   │   ├── common/               # InfoTooltip, Sparkline, TokenAvatar, ErrorBoundary
+│   │   ├── layout/               # Header (Search 430+ koin + Logo), BeginnerGuideModal
+│   │   ├── news/                 # MarketNewsHub (Sesi WIB, Sentimen, Calling, Berita Indodax)
+│   │   ├── screener/             # FavoritesBar, CoinRadar (430+ koin + grafik mini)
+│   │   └── tools/                # ScalpingCalculator, PaperTradingSimulator
+│   ├── hooks/                    # useMarketData (1.5s/3s), useMarketNews (15s), useFavorites
+│   ├── types/market.ts
+│   ├── utils/formatters.ts
 │   ├── App.tsx
 │   └── main.tsx
 ├── docs/
-│   ├── MANUAL_BOOK.md            # Buku panduan pengguna untuk trader pemula
-│   └── CODEBASE_GUIDE.md         # Dokumentasi bedah kode & arsitektur untuk belajar
+│   ├── MANUAL_BOOK.md            # Buku panduan trader pemula (warna garis, indikator, contoh Rp 400rb)
+│   └── CODEBASE_GUIDE.md         # Bedah arsitektur, rumus 7 indikator & panduan belajar kode
 ├── Cargo.toml
 ├── vercel.json
-├── package.json
-└── README.md
+└── package.json
 ```
 
 ---
 
-## Prasyarat Instalasi Lokal
+## Cara Menjalankan Lokal & Deploy ke Vercel
 
-Pastikan 3 alat berikut sudah terpasang di komputer Anda:
+### Prasyarat
+- **Node.js 18+** & **npm**
+- **Rust & Cargo** ([rustup.rs](https://rustup.rs/)) & **Vercel CLI** (`npm i -g vercel`) — hanya diperlukan jika ingin menjalankan backend Rust di localhost.
 
-1. **Node.js** (versi 18 LTS atau lebih baru) & **npm** — [nodejs.org](https://nodejs.org/)
-2. **Rust & Cargo** (versi 1.75+ via `rustup`) — [rustup.rs](https://rustup.rs/)
-   - Di Windows: jalankan installer `rustup-init.exe` lalu buka ulang terminal.
-   - Verifikasi: `rustc --version` dan `cargo --version`.
-3. **Vercel CLI** (untuk menjalankan fungsi Serverless Rust + Vite bersamaan secara lokal):
-   ```bash
-   npm install -g vercel
-   ```
-
----
-
-## Cara Menjalankan di Komputer Lokal
-
-1. **Masuk ke direktori proyek dan pasang dependensi Frontend:**
-   ```bash
-   cd indodax-scalping-dashboard
-   npm install
-   ```
-
-2. **(Opsional) Jalankan unit test algoritma indikator & orderbook Rust:**
-   ```bash
-   cargo test
-   ```
-
-3. **Jalankan Frontend + Backend Rust sekaligus menggunakan Vercel CLI:**
-   ```bash
-   vercel dev
-   ```
-   > Saat pertama kali menjalankan `vercel dev`, Anda akan diminta login ke akun Vercel dan menautkan proyek (*Link to existing project? N*). Setelah itu, Vercel CLI akan mengompilasi `api/market.rs` & `api/screener.rs` dan membuka aplikasi di `http://localhost:3000`.
-
-4. **Uji endpoint API Rust secara langsung di browser atau terminal:**
-   - `http://localhost:3000/api/market?pair=solidr&tf=1`
-   - `http://localhost:3000/api/screener`
-
-5. **Uji build produksi Frontend (tanpa error TypeScript):**
-   ```bash
-   npm run build
-   ```
-
----
-
-## Panduan Deploy ke Vercel (Produksi)
-
-Proyek ini telah dikonfigurasi menggunakan **Vercel Native Rust Runtime** (`vercel_runtime = "2"` di `Cargo.toml` dan konfigurasi `functions` di `vercel.json`) serta `reqwest` dengan `rustls-tls` agar build di server Vercel cepat dan bebas error OpenSSL.
-
-### Cara 1: Deploy Langsung via CLI (Tercepat)
+### Jalankan Lokal
 ```bash
-# Login ke Vercel (jika belum)
-vercel login
-
-# Deploy ke URL produksi
-vercel --prod
+cd indodax-scalping-dashboard
+npm install
+vercel dev
+```
+Atau jalankan Frontend lokal yang tersambung ke API Vercel yang sudah live:
+```powershell
+$env:VITE_API_PROXY="https://<domain-vercel-anda>.vercel.app"
+npm run dev
 ```
 
-### Cara 2: Deploy Otomatis via GitHub
-1. Push folder `indodax-scalping-dashboard` ke repositori GitHub Anda.
-2. Buka [vercel.com/new](https://vercel.com/new) dan pilih repositori tersebut.
-3. Biarkan **Framework Preset** pada `Vite`, lalu klik **Deploy**.
-4. Vercel akan otomatis:
-   - Membangun frontend React (`npm run build` -> `dist/`).
-   - Mendeteksi `api/market.rs` dan `api/screener.rs` berdasarkan `Cargo.toml` lalu mengompilasinya menjadi serverless binary Rust.
-   - Menerapkan header CDN `Cache-Control: s-maxage=1, stale-while-revalidate=1`.
+### Deploy ke Vercel
+- **Via GitHub (Otomatis):** Push ke repositori GitHub lalu impor di [vercel.com/new](https://vercel.com/new) (Framework Preset: `Vite`, Root Directory: `./`).
+- **Via CLI:**
+  ```bash
+  vercel --prod
+  ```
 
 ---
 
-## Dokumentasi Lanjutan
-
-- **[Buku Panduan Trader Pemula (`docs/MANUAL_BOOK.md`)](docs/MANUAL_BOOK.md)** — Pelajari cara membaca sinyal RSI + EMA, Orderbook Translator, dan simulasi nyata Kalkulator Scalping dengan modal Rp 400.000.
-- **[Dokumentasi Bedah Kode & Arsitektur (`docs/CODEBASE_GUIDE.md`)](docs/CODEBASE_GUIDE.md)** — Pelajari alur data Indodax -> Rust -> React, bedah rumus Wilder's RSI & Whale Wall di Rust, serta tutorial menambah koin IDR baru secara mandiri.
+## Dokumentasi Belajar
+- **[Buku Panduan Trader (`docs/MANUAL_BOOK.md`)](docs/MANUAL_BOOK.md)** — Penjelasan warna garis grafik (EMA 9/21/50 & RSI 14), 7 indikator, Orderbook, jam sesi pasar WIB, dan simulasi modal Rp 400.000.
+- **[Bedah Kode & Arsitektur (`docs/CODEBASE_GUIDE.md`)](docs/CODEBASE_GUIDE.md)** — Diagram alur data 100% Indodax, penjelasan setiap file Rust & React, dan bedah rumus matematika indikator.
