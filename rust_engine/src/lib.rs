@@ -345,6 +345,24 @@ pub async fn build_market_response(
         news_headline,
     );
 
+    // Selaraskan trade_plan (yang tampil di Hero & garis TP/SL chart) dengan target realistis
+    // sesuai timeframe aktif (1m / 3m / 5m) dari advisor agar konsisten 100% di seluruh layar.
+    let synced_rr = if advisor.realistic_sl_pct > 0.0 {
+        round2(advisor.realistic_tp1_pct / advisor.realistic_sl_pct)
+    } else {
+        trade_plan.risk_reward
+    };
+    let synced_trade_plan = TradePlan {
+        entry_price: advisor.ideal_entry_price,
+        take_profit_price: advisor.realistic_tp1_price,
+        take_profit_pct: advisor.realistic_tp1_pct,
+        net_profit_pct: advisor.realistic_tp1_net_pct,
+        stop_loss_price: advisor.realistic_sl_price,
+        stop_loss_pct: advisor.realistic_sl_pct,
+        risk_reward: synced_rr,
+        basis: format!("{} · {}", advisor.timeframe_label, advisor.setup_type),
+    };
+
     Ok(MarketResponse {
         pair: pair_lower,
         symbol,
@@ -361,7 +379,7 @@ pub async fn build_market_response(
         rsi,
         orderbook,
         activity,
-        trade_plan,
+        trade_plan: synced_trade_plan,
         deep_analysis,
         advisor,
         updated_at: now_ts,
@@ -388,9 +406,8 @@ fn build_daily_buy_picks(
         if coin.last_price <= 0.0
             || coin.high_24h <= coin.low_24h
             || coin.low_24h <= 0.0
-            || coin.volume_24h_idr < 750_000_000.0
-            || coin.spread_pct > 0.65
-            || coin.change_24h_percent < -6.0
+            || coin.volume_24h_idr < 500_000_000.0
+            || coin.spread_pct > 0.85
         {
             continue;
         }
@@ -449,6 +466,13 @@ fn build_daily_buy_picks(
             score += 7.0;
         }
 
+        // Bonus kekuatan relatif bila koin hijau saat pasar umum sedang lesu
+        if coin.change_24h_percent > 0.5 {
+            score += 9.0;
+        } else if coin.change_24h_percent < -12.0 {
+            score -= 8.0;
+        }
+
         // Penalti ringan bila tren mingguan turun terlalu curam (-25%+)
         if change_7d_pct < -25.0 {
             score -= 6.0;
@@ -456,27 +480,27 @@ fn build_daily_buy_picks(
 
         let final_score = score.clamp(50.0, 97.0).round() as u8;
 
-        // Hitung target TP & SL dinamis berbasis volatilitas & ruang menuju High 24j
-        let room_to_high_pct = ((coin.high_24h - coin.last_price) / coin.last_price) * 100.0;
-        let sl_pct = (range_24h_pct * 0.18).clamp(1.1, 2.3);
-        let raw_tp_pct = (sl_pct * 1.8).clamp(2.0, 4.5);
-        // Jangan pasang TP lebih tinggi dari puncak 24j jika ruangnya wajar
-        let tp_pct = if room_to_high_pct >= 1.8 {
-            raw_tp_pct.min(room_to_high_pct * 0.85).max(1.8)
+        // Hitung Harga Entry Limit Realistis (-0,25% di bawah live) + TP & SL harian
+        let entry_price = coin.last_price * 0.9975;
+        let room_to_high_pct = ((coin.high_24h - entry_price) / entry_price) * 100.0;
+        let sl_pct = (range_24h_pct * 0.16).clamp(1.0, 2.0);
+        let raw_tp_pct = (sl_pct * 1.65).clamp(1.6, 3.6);
+        let tp_pct = if room_to_high_pct >= 1.5 {
+            raw_tp_pct.min(room_to_high_pct * 0.85).max(1.5)
         } else {
             raw_tp_pct
         };
 
-        let take_profit_price = coin.last_price * (1.0 + tp_pct / 100.0);
-        let stop_loss_price = coin.last_price * (1.0 - sl_pct / 100.0);
+        let take_profit_price = entry_price * (1.0 + tp_pct / 100.0);
+        let stop_loss_price = entry_price * (1.0 - sl_pct / 100.0);
         let risk_reward = tp_pct / sl_pct;
 
-        let setup_label = if pos_in_range <= 0.35 {
-            "Pantulan Support".to_string()
-        } else if coin.change_24h_percent >= 1.5 {
-            "Momentum Naik".to_string()
+        let setup_label = if coin.change_24h_percent >= 1.0 {
+            "Tren Hijau Kuat".to_string()
+        } else if pos_in_range <= 0.35 {
+            "Rebound Support".to_string()
         } else {
-            "Akumulasi Likuid".to_string()
+            "Scalp Likuid".to_string()
         };
 
         let pos_pct = (pos_in_range * 100.0).round() as u32;
@@ -495,7 +519,7 @@ fn build_daily_buy_picks(
             volume_24h_idr: coin.volume_24h_idr,
             score: final_score,
             setup_label,
-            entry_price: coin.last_price,
+            entry_price,
             take_profit_price,
             take_profit_pct: round2(tp_pct),
             net_profit_pct: round2(tp_pct - INDODAX_ROUND_TRIP_FEE_PCT),

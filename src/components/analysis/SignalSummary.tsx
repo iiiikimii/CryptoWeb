@@ -97,18 +97,20 @@ export const SignalSummary: React.FC<SignalSummaryProps> = ({
     if (market.advisor) {
       if (market.advisor.action === 'buy') {
         verdict = 'buy';
-        label = 'SETUP VALID (BUY)';
+        label = market.advisor.setupType
+          ? `PELUANG · ${market.advisor.setupType.toUpperCase()}`
+          : 'PELUANG SCALP (LIMIT)';
       } else if (market.advisor.action === 'take_profit') {
         verdict = 'sell';
-        label = 'SIAP JUAL / TP';
+        label = 'AREA PUCUK / TP';
       } else if (market.advisor.action === 'avoid') {
         verdict = 'sell';
-        label = 'JANGAN MASUK';
+        label = 'TAHAN DULU';
       } else {
         verdict = 'wait';
-        label = 'TUNGGU KONFIRMASI';
+        label = 'ANTRE LIMIT';
       }
-      reasons.push(market.advisor.mtfSummary);
+      reasons.push(market.advisor.timeframeLabel ?? market.advisor.mtfSummary);
       reasons.push(market.advisor.candlePattern);
     } else if ((rsiValue !== null && rsiValue > 68) || isNearSellWall) {
       verdict = 'sell';

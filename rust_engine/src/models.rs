@@ -309,16 +309,32 @@ pub struct TradePlan {
     pub basis: String,
 }
 
-/// Konsultan Keputusan Anti-Minus: menggabungkan Multi-Timeframe (15m), Pola Candle,
-/// Kondisi BTC & Breadth Indodax, Biaya Nyata (Spread + Fee 0,51%), Orderbook, dan Berita Indodax.
+/// Konsultan Analisis Real-Time per Timeframe (1m / 3m / 5m):
+/// Menghitung harga Entry Limit realistis, TP1/TP2 sesuai rentang swing chart aktif,
+/// proyeksi skenario naik & skenario batal, serta konteks tren 15m, BTC, dan Berita Indodax.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TradeAdvisor {
     /// "avoid" | "wait" | "buy" | "take_profit"
     pub action: String,
     pub action_label: String,
+    pub setup_type: String,
+    pub timeframe_label: String,
     pub safety_score: u8,
     pub order_type: String,
+    pub ideal_entry_price: f64,
+    pub entry_discount_pct: f64,
+    pub realistic_tp1_price: f64,
+    pub realistic_tp1_pct: f64,
+    pub realistic_tp1_net_pct: f64,
+    pub realistic_tp2_price: f64,
+    pub realistic_tp2_pct: f64,
+    pub realistic_sl_price: f64,
+    pub realistic_sl_pct: f64,
+    pub swing_low: f64,
+    pub swing_high: f64,
+    pub bullish_scenario: String,
+    pub bearish_scenario: String,
     pub mtf_trend_15m: String, // "bullish" | "bearish" | "neutral"
     pub mtf_summary: String,
     pub candle_pattern: String,

@@ -150,8 +150,23 @@ export interface TradePlan {
 export interface TradeAdvisor {
   action: 'avoid' | 'wait' | 'buy' | 'take_profit';
   actionLabel: string;
+  setupType?: string;
+  timeframeLabel?: string;
   safetyScore: number;
   orderType: string;
+  idealEntryPrice?: number;
+  entryDiscountPct?: number;
+  realisticTp1Price?: number;
+  realisticTp1Pct?: number;
+  realisticTp1NetPct?: number;
+  realisticTp2Price?: number;
+  realisticTp2Pct?: number;
+  realisticSlPrice?: number;
+  realisticSlPct?: number;
+  swingLow?: number;
+  swingHigh?: number;
+  bullishScenario?: string;
+  bearishScenario?: string;
   mtfTrend15m: IndicatorBias;
   mtfSummary: string;
   candlePattern: string;

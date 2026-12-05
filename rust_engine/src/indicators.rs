@@ -889,9 +889,13 @@ pub fn detect_candle_pattern(candles: &[CandlePoint]) -> (String, String) {
     ("Konsolidasi / Belum Ada Pola Pembalikan Jelas".to_string(), "neutral".to_string())
 }
 
-/// Mesin Keputusan Anti-Minus 6 Gerbang (Multi-Timeframe 15m + Pola Candle + BTC/Breadth
-/// + Biaya Nyata Spread & Fee + Orderbook + Berita Resmi Indodax).
-/// Sengaja dirancang KETAT agar melindungi trader pemula dari entry yang berpotensi minus.
+/// Mesin Analisis Realistis Berbasis Chart Aktif (`1m`, `3m`, atau `5m`).
+/// Fokus utama:
+/// 1. Membaca struktur nyata chart yang sedang dipilih (Swing Low/High 25 candle, EMA 9/21/50, RSI, MACD, Pola Candle)
+/// 2. Menghitung Harga Entry Limit realistis (antre di Support/EMA agar tidak langsung minus oleh spread & pucuk)
+/// 3. Menghitung Target TP1/TP2 & SL yang benar-benar realistis untuk durasi timeframe aktif (`1m`, `3m`, `5m`)
+/// 4. Menyajikan proyeksi skenario ke depan (Skenario Naik vs Skenario Batal) + konteks 15m, BTC & Berita Indodax
+///    tanpa memblokir seluruh koin secara buta saat pasar harian sedang merah.
 #[allow(clippy::too_many_arguments)]
 pub fn build_trade_advisor(
     symbol: &str,
@@ -909,290 +913,431 @@ pub fn build_trade_advisor(
     news_sentiment: &str,
     news_headline: Option<String>,
 ) -> TradeAdvisor {
-    const INDODAX_FEE_PCT: f64 = 0.51;
-    let total_cost_pct = round2(live_spread_pct + INDODAX_FEE_PCT);
+    const INDODAX_TAKER_FEE_PCT: f64 = 0.51;
+    let total_cost_pct = round2(live_spread_pct + INDODAX_TAKER_FEE_PCT);
 
-    // Gerbang 1: Analisis Multi-Timeframe 15 Menit (tren besar agar tidak tertipu noise 1m)
+    // 1. Parameter realistis spesifik sesuai timeframe chart yang dipilih (1m / 3m / 5m)
+    let (timeframe_label, horizon_text, tp1_min, tp1_max, sl_min, sl_max) = match timeframe {
+        "1" => (
+            "Chart 1 Menit · Scalp Cepat (5–20 mnt)".to_string(),
+            "5–20 menit",
+            0.95_f64,
+            1.9_f64,
+            0.75_f64,
+            1.25_f64,
+        ),
+        "3" => (
+            "Chart 3 Menit · Scalp Seimbang (15–45 mnt)".to_string(),
+            "15–45 menit",
+            1.2_f64,
+            2.6_f64,
+            0.9_f64,
+            1.55_f64,
+        ),
+        _ => (
+            "Chart 5 Menit · Intraday Scalp (30–90 mnt)".to_string(),
+            "30–90 menit",
+            1.5_f64,
+            3.6_f64,
+            1.1_f64,
+            1.95_f64,
+        ),
+    };
+
+    // 2. Hitung Swing Low & Swing High nyata dari 25 candle terakhir di chart yang sedang dilihat
+    let swing_window = if candles.len() > 25 {
+        &candles[candles.len() - 25..]
+    } else {
+        candles
+    };
+
+    let swing_low = swing_window
+        .iter()
+        .map(|c| c.low)
+        .filter(|&v| v > 0.0)
+        .fold(f64::INFINITY, f64::min);
+    let swing_low = if swing_low.is_finite() {
+        swing_low
+    } else {
+        last_price * 0.99
+    };
+
+    let swing_high = swing_window
+        .iter()
+        .map(|c| c.high)
+        .filter(|&v| v > 0.0)
+        .fold(0.0_f64, f64::max);
+    let swing_high = if swing_high > 0.0 {
+        swing_high
+    } else {
+        last_price * 1.015
+    };
+
+    let swing_span = (swing_high - swing_low).max(1e-12);
+    let pos_in_swing = ((last_price - swing_low) / swing_span).clamp(0.0, 1.0);
+
+    // 3. Evaluasi struktur chart aktif (EMA 9/21/50 + RSI + Arah RSI + Pola Candle + MACD)
+    let ema9_now = calculate_ema(candles, 9).last().map(|p| p.value);
+    let ema21_now = calculate_ema(candles, 21).last().map(|p| p.value);
+    let chart_uptrend = match (ema9_now, ema21_now) {
+        (Some(e9), Some(e21)) => e9 >= e21 && last_price >= e21 * 0.998,
+        _ => false,
+    };
+    let chart_downtrend = match (ema9_now, ema21_now) {
+        (Some(e9), Some(e21)) => e9 < e21 && last_price < e9,
+        _ => false,
+    };
+
+    let rsi_val = rsi.value.unwrap_or(50.0);
+    let rsi_turning_up = if rsi.series.len() >= 2 {
+        rsi.series[rsi.series.len() - 1].value >= rsi.series[rsi.series.len() - 2].value
+    } else {
+        false
+    };
+    let macd_bullish = deep
+        .macd
+        .as_ref()
+        .map(|m| m.trend == "bullish" || m.histogram > 0.0)
+        .unwrap_or(false);
+
+    let (candle_pattern, candle_pattern_bias) = detect_candle_pattern(candles);
+
+    // 4. Evaluasi Tren 15 Menit sebagai referensi konteks (bukan pemblokir mutlak untuk scalp pendek)
     let ema9_15m = calculate_ema(candles_15m, 9);
     let ema21_15m = calculate_ema(candles_15m, 21);
     let rsi_15m = calculate_rsi_wilder(candles_15m, 14);
-    let e9_15 = ema9_15m.last().map(|p| p.value);
-    let e21_15 = ema21_15m.last().map(|p| p.value);
     let r15_txt = rsi_15m
         .value
         .map(|v| format!("{:.1}", v))
         .unwrap_or_else(|| "-".to_string());
 
-    let (mtf_trend_15m, mtf_summary) = match (e9_15, e21_15) {
+    let (mtf_trend_15m, mtf_summary) = match (
+        ema9_15m.last().map(|p| p.value),
+        ema21_15m.last().map(|p| p.value),
+    ) {
         (Some(e9), Some(e21)) if e9 > e21 && last_price >= e21 => (
             "bullish".to_string(),
-            format!("Tren 15m: NAIK (EMA 9 > EMA 21, RSI 15m: {})", r15_txt),
+            format!("Tren 15m NAIK (RSI 15m: {})", r15_txt),
         ),
         (Some(e9), Some(e21)) if e9 < e21 && last_price < e21 => (
             "bearish".to_string(),
-            format!("Tren 15m: TURUN (EMA 9 < EMA 21, RSI 15m: {})", r15_txt),
+            format!("Tren 15m TURUN (RSI 15m: {}) — cocok scalp pantulan cepat", r15_txt),
         ),
         (Some(_), Some(_)) => (
             "neutral".to_string(),
-            format!("Tren 15m: SIDEWAYS / TRANSISI (RSI 15m: {})", r15_txt),
+            format!("Tren 15m SIDEWAYS (RSI 15m: {})", r15_txt),
         ),
         _ => (
             "neutral".to_string(),
-            "Data timeframe 15m sedang dimuat".to_string(),
+            "Tren 15m netral".to_string(),
         ),
     };
 
-    // Gerbang 2: Pola Candlestick & Arah RSI (apakah RSI sedang berbalik naik?)
-    let (candle_pattern, candle_pattern_bias) = detect_candle_pattern(candles);
-    let rsi_turning_up = if rsi.series.len() >= 2 {
-        let last_r = rsi.series[rsi.series.len() - 1].value;
-        let prev_r = rsi.series[rsi.series.len() - 2].value;
-        last_r > prev_r
+    // 5. Hitung Harga Entry Limit Realistis (sedikit di bawah harga live atau di Support/EMA terdekat)
+    let mut ideal_entry_price = last_price;
+    if last_price > 0.0 {
+        if pos_in_swing <= 0.35 {
+            // Harga sudah dekat area bawah swing -> antre Limit tipis di bawah harga live / tepat di atas Bid Wall
+            ideal_entry_price = last_price * 0.9985;
+            if let Some(ref wall) = orderbook.strongest_buy_wall {
+                let dist = ((last_price - wall.price) / last_price) * 100.0;
+                if (0.05..=0.9).contains(&dist) {
+                    ideal_entry_price = wall.price * 1.0005;
+                }
+            }
+        } else if chart_uptrend {
+            // Sedang tren naik -> antre pullback tipis ke EMA 9 agar tidak beli pucuk
+            let target = ema9_now.unwrap_or(last_price * 0.996).min(last_price * 0.998);
+            let max_pullback = last_price * 0.992;
+            ideal_entry_price = target.max(max_pullback);
+        } else {
+            // Harga di tengah/atas rentang -> antre di Support swing bawah atau EMA 21
+            let mid_support = swing_low + swing_span * 0.28;
+            ideal_entry_price = mid_support.clamp(last_price * 0.985, last_price * 0.995);
+        }
+    }
+    let entry_discount_pct = if last_price > 0.0 {
+        round2(((ideal_entry_price - last_price) / last_price) * 100.0)
     } else {
-        false
+        0.0
     };
 
-    // Gerbang 3–6: Kumpulkan Red Flags (Bahaya penyebab minus) & Green Flags (Konfirmasi kuat)
+    // 6. Hitung Target TP 1, TP 2, dan SL yang REALISTIS terhadap Swing High/Low & ATR chart aktif
+    let base_sl_pct = (deep.atr_pct * 2.1).clamp(sl_min, sl_max);
+    let swing_sl_dist = if ideal_entry_price > 0.0 && swing_low < ideal_entry_price {
+        (((ideal_entry_price - swing_low) / ideal_entry_price) * 100.0) + 0.15
+    } else {
+        base_sl_pct
+    };
+    let realistic_sl_pct = round2(swing_sl_dist.clamp(sl_min, sl_max));
+
+    // Pastikan TP1 selalu realistis bisa tersentuh (mempertimbangkan Swing High & Sell Wall)
+    // sekaligus tetap menutup biaya fee Indodax!
+    let min_profitable_tp1 = (total_cost_pct + 0.45).max(tp1_min);
+    let swing_tp_dist = if ideal_entry_price > 0.0 && swing_high > ideal_entry_price {
+        ((swing_high - ideal_entry_price) / ideal_entry_price) * 100.0 * 0.88
+    } else {
+        min_profitable_tp1 + 0.4
+    };
+
+    let mut tp1_pct = swing_tp_dist.clamp(min_profitable_tp1, tp1_max);
+    if let Some(ref sell_wall) = orderbook.strongest_sell_wall {
+        let wall_dist = ((sell_wall.price - ideal_entry_price) / ideal_entry_price.max(1e-9)) * 100.0;
+        if wall_dist >= min_profitable_tp1 && wall_dist <= tp1_max {
+            tp1_pct = (wall_dist - 0.1).max(min_profitable_tp1);
+        }
+    }
+    let realistic_tp1_pct = round2(tp1_pct);
+    let realistic_tp1_net_pct = round2(realistic_tp1_pct - INDODAX_TAKER_FEE_PCT);
+    let realistic_tp2_pct = round2((realistic_tp1_pct * 1.65).clamp(realistic_tp1_pct + 0.6, tp1_max * 1.65));
+
+    let realistic_tp1_price = ideal_entry_price * (1.0 + realistic_tp1_pct / 100.0);
+    let realistic_tp2_price = ideal_entry_price * (1.0 + realistic_tp2_pct / 100.0);
+    let realistic_sl_price = ideal_entry_price * (1.0 - realistic_sl_pct / 100.0);
+
+    // 7. Penilaian Skor Chart-First (Berimbang, Realistis, Tidak Memblokir Semua Koin)
     let mut red_flags: Vec<String> = Vec::new();
     let mut green_flags: Vec<String> = Vec::new();
-    let mut safety: i32 = 55;
+    let mut safety: i32 = 58;
 
-    // Evaluasi MTF 15m
-    if mtf_trend_15m == "bearish" {
+    // Faktor utama: struktur chart yang sedang dipilih user
+    if chart_uptrend {
+        safety += 16;
+        green_flags.push(format!(
+            "Struktur chart {}m sedang NAIK (EMA 9 di atas EMA 21).",
+            timeframe
+        ));
+    } else if pos_in_swing <= 0.35 && (rsi_val <= 42.0 || rsi_turning_up) {
+        safety += 14;
+        green_flags.push(format!(
+            "Harga berada di area bawah swing {}m ({:.0}% rentang) — potensi pantulan realistis.",
+            timeframe,
+            pos_in_swing * 100.0
+        ));
+    } else if chart_downtrend && candle_pattern_bias == "bearish" {
         safety -= 22;
         red_flags.push(format!(
-            "Tren besar 15 menit masih TURUN ({}). Melawan tren besar adalah penyebab utama scalping minus.",
-            mtf_summary
+            "Chart {}m sedang breakdown turun dengan pola {}.",
+            timeframe, candle_pattern
         ));
-    } else if mtf_trend_15m == "bullish" {
-        safety += 15;
-        green_flags.push(format!("Searah tren besar 15 menit ({}).", mtf_summary));
     }
 
-    // Evaluasi Pola Candle
-    if candle_pattern_bias == "bearish" {
-        safety -= 18;
-        red_flags.push(format!("Pola grafik berbahaya: {}.", candle_pattern));
-    } else if candle_pattern_bias == "bullish" {
+    if candle_pattern_bias == "bullish" {
         safety += 12;
-        green_flags.push(format!("Konfirmasi grafik positif: {}.", candle_pattern));
-    }
-
-    // Evaluasi BTC & Kondisi Seluruh Pasar Indodax
-    if btc_change_24h <= -3.0 {
-        safety -= 16;
-        red_flags.push(format!(
-            "BTC/IDR sedang turun tajam ({:.2}% 24j) — saat Bitcoin jatuh, 90% altcoin ikut terseret turun.",
-            btc_change_24h
-        ));
-    } else if btc_change_24h >= 0.5 {
-        safety += 8;
-        green_flags.push(format!("BTC/IDR mendukung (+{:.2}% 24j).", btc_change_24h));
-    }
-
-    if indodax_green_pct < 30 {
-        safety -= 12;
-        red_flags.push(format!(
-            "Pasar Indodax didominasi merah (hanya {}% koin hijau) — sangat rawan false breakout.",
-            indodax_green_pct
-        ));
-    } else if indodax_green_pct >= 55 {
-        safety += 8;
-        green_flags.push(format!(
-            "Sentimen pasar Indodax sehat ({}% koin bergerak hijau).",
-            indodax_green_pct
-        ));
-    }
-
-    // Evaluasi Biaya Nyata (Spread Live + Fee 0,51%)
-    if live_spread_pct > 0.30 {
+        green_flags.push(format!("Pola candle mendukung: {}.", candle_pattern));
+    } else if candle_pattern_bias == "bearish" {
         safety -= 15;
+        red_flags.push(format!("Pola candle waspada: {}.", candle_pattern));
+    }
+
+    if macd_bullish {
+        safety += 8;
+        green_flags.push("MACD menunjukkan momentum dorongan naik.".to_string());
+    }
+
+    if rsi_val > 70.0 {
+        safety -= 22;
         red_flags.push(format!(
-            "Spread Bid-Ask lebar ({:.2}%). Jika Market Buy, Anda langsung minus -{:.2}% (Spread + Fee 0,51%) di detik pertama!",
-            live_spread_pct, total_cost_pct
+            "RSI {}m sudah Overbought ({:.1}) — jangan kejar harga di pucuk!",
+            timeframe, rsi_val
         ));
-    } else {
-        safety += 6;
+    } else if rsi_val <= 38.0 && rsi_turning_up {
+        safety += 12;
         green_flags.push(format!(
-            "Spread tipis ({:.2}%), total biaya keluar-masuk terjaga di {:.2}%.",
-            live_spread_pct, total_cost_pct
+            "RSI {}m di area murah ({:.1}) dan mulai melengkung naik.",
+            timeframe, rsi_val
         ));
+    } else if (40.0..=62.0).contains(&rsi_val) && chart_uptrend {
+        safety += 8;
+        green_flags.push(format!("RSI {}m di zona sehat ({:.1}) untuk lanjut naik.", timeframe, rsi_val));
     }
 
-    if deep.tp1_pct < total_cost_pct * 2.0 {
-        safety -= 10;
-        red_flags.push(format!(
-            "Target kenaikan TP1 (+{:.1}%) terlalu tipis dibanding biaya nyata ({:.2}%) — profit rawan habis dimakan fee.",
-            deep.tp1_pct, total_cost_pct
-        ));
-    }
-
-    // Evaluasi RSI & Overbought/Oversold
-    let rsi_val = rsi.value.unwrap_or(50.0);
-    if rsi_val > 68.0 {
+    // Orderbook & Spread
+    if activity.trades_last_1m <= 2 {
         safety -= 20;
         red_flags.push(format!(
-            "RSI(14) terlalu tinggi ({:.1} > 68) — membeli di sini berarti mengejar pucuk (FOMO).",
-            rsi_val
-        ));
-    } else if rsi_val < 35.0 && rsi_turning_up {
-        safety += 12;
-        green_flags.push(format!(
-            "RSI(14) di area murah ({:.1}) dan mulai berbalik melengkung naik.",
-            rsi_val
-        ));
-    } else if rsi_val < 30.0 && !rsi_turning_up {
-        safety -= 8;
-        red_flags.push(format!(
-            "RSI rendah ({:.1}) TAPI arahnya masih menukik turun — tunggu melengkung naik dulu.",
-            rsi_val
-        ));
-    }
-
-    // Evaluasi Orderbook & Likuiditas
-    if activity.level == "quiet" {
-        safety -= 15;
-        red_flags.push(format!(
-            "Transaksi 1 menit terakhir SEPI ({} trx/mnt) — order sulit laku dan rawan nyangkut.",
+            "Transaksi sangat sepi ({} trx/mnt) — rawan order tidak laku.",
             activity.trades_last_1m
         ));
-    } else if orderbook.buyer_pressure_pct >= 56.0 {
-        safety += 8;
+    } else if orderbook.buyer_pressure_pct >= 53.0 {
+        safety += 9;
         green_flags.push(format!(
-            "Antrean beli dominan ({:.1}% Bid) & pasar aktif ({} trx/mnt).",
+            "Tekanan beli lebih tebal ({:.1}% Bid) & aktif ({} trx/mnt).",
             orderbook.buyer_pressure_pct, activity.trades_last_1m
         ));
-    } else if orderbook.seller_pressure_pct >= 60.0 {
+    } else if orderbook.seller_pressure_pct >= 62.0 {
         safety -= 10;
         red_flags.push(format!(
-            "Tekanan antrean jual tebal ({:.1}% Ask) menghambat kenaikan harga.",
+            "Antrean jual cukup tebal ({:.1}% Ask) — ambil TP 1 lebih cepat.",
             orderbook.seller_pressure_pct
         ));
     }
 
-    // Evaluasi Berita Resmi Indodax untuk Koin Ini
-    let news_note = match (news_sentiment, news_headline.as_ref()) {
-        ("bearish", Some(hl)) => {
-            safety -= 18;
-            red_flags.push(format!(
-                "Ada berita Indodax bernada hati-hati/negatif untuk {}: \"{}\".",
-                symbol, hl
-            ));
-            format!("Sentimen berita Indodax cenderung negatif/waspada: \"{}\"", hl)
-        }
-        ("bullish", Some(hl)) => {
-            safety += 10;
-            green_flags.push(format!(
-                "Didukung katalis berita positif Indodax: \"{}\".",
-                hl
-            ));
-            format!("Ada katalis berita positif dari Indodax: \"{}\"", hl)
-        }
-        (_, Some(hl)) => format!("Berita terbaru Indodax terkait {}: \"{}\"", symbol, hl),
-        _ => format!(
-            "Belum ada berita khusus {} di Indodax hari ini — fokus pada konfirmasi grafik & tren BTC.",
-            symbol
-        ),
-    };
-
-    // Peringatan khusus timeframe 1m
-    if timeframe == "1" && red_flags.len() >= 2 {
-        red_flags.push(
-            "Anda sedang di timeframe 1m yang penuh sinyal palsu — pindah ke 5m untuk melihat arah lebih bersih."
-                .to_string(),
-        );
+    if live_spread_pct > 0.45 {
+        safety -= 16;
+        red_flags.push(format!(
+            "Spread lebar ({:.2}%). WAJIB antre Limit Order, JANGAN klik Market Buy!",
+            live_spread_pct
+        ));
+    } else if live_spread_pct <= 0.20 {
+        safety += 7;
+        green_flags.push(format!(
+            "Spread tipis ({:.2}%) — sangat ideal untuk scalping harian.",
+            live_spread_pct
+        ));
     }
 
-    let safety_score = safety.clamp(5, 95) as u8;
+    // Konteks Makro (15m, BTC, Breadth, Berita) -> Sebagai penyesuaian risiko, BUKAN blokir buta
+    if mtf_trend_15m == "bullish" {
+        safety += 8;
+        green_flags.push(mtf_summary.clone());
+    } else if mtf_trend_15m == "bearish" {
+        safety -= 7;
+        red_flags.push(format!(
+            "Konteks 15m masih turun — gunakan mode Scalp Pantulan Cepat (ambil TP 1, jangan tahan lama)."
+        ));
+    }
 
-    // Keputusan Akhir yang TEGAS & JUJUR (Anti-Minus)
-    let limit_entry = deep
-        .entry_zones
-        .get(1)
-        .map(|z| z.price)
-        .unwrap_or(last_price * 0.992);
-    let limit_entry_str = format_idr_inline(limit_entry);
-    let pivot_str = format_idr_inline(deep.pivots.pivot);
+    if btc_change_24h <= -4.0 || indodax_green_pct < 25 {
+        safety -= 6;
+        red_flags.push(format!(
+            "Pasar harian sedang merah (BTC {:.1}%, {}% koin hijau) — gunakan modal 50% saja & disiplin SL.",
+            btc_change_24h, indodax_green_pct
+        ));
+    } else if btc_change_24h >= 0.5 {
+        safety += 5;
+        green_flags.push(format!("BTC/IDR positif (+{:.1}%), mendukung kenaikan altcoin.", btc_change_24h));
+    }
 
-    let (action, action_label, order_type, wait_condition) = if rsi_val > 68.0 {
+    let news_note = match (news_sentiment, news_headline.as_ref()) {
+        ("bearish", Some(hl)) => {
+            safety -= 10;
+            red_flags.push(format!("Berita Indodax bernada waspada: \"{}\".", hl));
+            format!("Berita Indodax waspada: \"{}\"", hl)
+        }
+        ("bullish", Some(hl)) => {
+            safety += 8;
+            green_flags.push(format!("Katalis berita positif Indodax: \"{}\".", hl));
+            format!("Katalis positif Indodax: \"{}\"", hl)
+        }
+        (_, Some(hl)) => format!("Berita Indodax: \"{}\"", hl),
+        _ => format!("Tidak ada berita negatif untuk {} di Indodax hari ini.", symbol),
+    };
+
+    let safety_score = safety.clamp(10, 96) as u8;
+
+    // 8. Tentukan Keputusan Realistis + Jenis Setup
+    let entry_str = format_idr_inline(ideal_entry_price);
+    let tp1_str = format_idr_inline(realistic_tp1_price);
+    let tp2_str = format_idr_inline(realistic_tp2_price);
+    let sl_str = format_idr_inline(realistic_sl_price);
+    let swing_low_str = format_idr_inline(swing_low);
+    let swing_high_str = format_idr_inline(swing_high);
+
+    let is_falling_knife = candle_pattern.contains("Pisau Jatuh") || (chart_downtrend && candle_pattern_bias == "bearish" && !rsi_turning_up);
+
+    let (action, action_label, setup_type, order_type, wait_condition) = if rsi_val > 70.0 || pos_in_swing > 0.92 {
         (
             "take_profit".to_string(),
-            "AMANKAN PROFIT / JANGAN BELI DI PUCUK".to_string(),
-            "PASANG JUAL / TUNGGU KOREKSI".to_string(),
+            "AREA PUCUK — AMBIL PROFIT / TUNGGU TURUN".to_string(),
+            "Tunggu Koreksi".to_string(),
+            format!("ANTRE LIMIT DI {}", entry_str),
             format!(
-                "Jangan beli sekarang. Tunggu koreksi sehat turun mendekati area EMA 21 / Support di sekitar {} baru pertimbangkan masuk.",
-                limit_entry_str
+                "Harga sudah dekat puncak swing {}m ({}). Jangan beli di atas — pasang antrean Limit Beli di {} saja.",
+                timeframe, swing_high_str, entry_str
             ),
         )
-    } else if safety_score >= 68
-        && mtf_trend_15m != "bearish"
-        && candle_pattern_bias != "bearish"
-        && news_sentiment != "bearish"
-        && activity.level != "quiet"
-    {
-        (
-            "buy".to_string(),
-            "SETUP ENTRY VALID — BOLEH CICIL LIMIT".to_string(),
-            "LIMIT ORDER (Antre Bid — Hindari Market Buy agar Hemat Fee)".to_string(),
-            "Seluruh gerbang utama lolos! Tetap disiplin gunakan modal kecil bertahap (40% + 60%) dan pasang Cut Loss begitu order masuk.".to_string(),
-        )
-    } else if safety_score <= 42 || red_flags.len() >= 3 {
+    } else if activity.trades_last_1m <= 2 || live_spread_pct > 0.85 || is_falling_knife {
         (
             "avoid".to_string(),
-            "JANGAN MASUK — RISIKO MINUS TINGGI".to_string(),
-            "NO TRADE (Tahan Saldo Rupiah Anda)".to_string(),
+            "TAHAN DULU — CHART SEDANG RAWAN".to_string(),
+            "Hindari Sementara".to_string(),
+            "TUNGGU CANDLE HIJAU".to_string(),
             format!(
-                "Tahan dulu! Baru pertimbangkan beli jika: (1) Tren 15m berhenti turun, (2) muncul candle hijau penutupan kuat melewati {}, dan (3) BTC/IDR berhenti melemah.",
-                pivot_str
+                "Chart {}m sedang rawan (pisau jatuh / spread terlalu lebar / sepi). Tunggu 1 candle hijau tutup kuat di atas {} baru antre beli.",
+                timeframe, entry_str
+            ),
+        )
+    } else if safety_score >= 60 {
+        let setup = if chart_uptrend {
+            "Scalp Ikuti Tren"
+        } else {
+            "Scalp Pantulan Support"
+        };
+        (
+            "buy".to_string(),
+            format!("PELUANG {} — ANTRE LIMIT {}", setup.to_uppercase(), entry_str),
+            setup.to_string(),
+            format!("LIMIT BUY (MAKER) DI {}", entry_str),
+            format!(
+                "Setup chart {}m valid! Pasang antrean Limit Beli di {} dengan target realistis TP 1 di {} (+{:.2}%) dan SL wajib di {}.",
+                timeframe, entry_str, tp1_str, realistic_tp1_pct, sl_str
             ),
         )
     } else {
         (
             "wait".to_string(),
-            "TUNGGU KONFIRMASI — BELUM AMAN ENTRY".to_string(),
-            "PANTAU / ANTRE LIMIT DI SUPPORT BAWAH".to_string(),
+            format!("SIAP ANTRE LIMIT DI {}", entry_str),
+            "Antre Pullback Limit".to_string(),
+            format!("PASANG LIMIT ORDER DI {}", entry_str),
             format!(
-                "Belum cukup kuat untuk beli langsung. Tunggu harga mendekati {} & muncul candle pantulan hijau (Hammer / Engulfing) dengan tekanan beli > 58%.",
-                limit_entry_str
+                "Harga saat ini masih di tengah rentang {}m. Cara terbaik agar tidak minus: JANGAN Market Buy, tapi pasang antrean Limit Beli di {} dan tunggu harga turun menjemput.",
+                timeframe, entry_str
             ),
         )
     };
 
-    // Susun Rencana Eksekusi Spesifik Anti-Minus
-    let mut action_plan = Vec::with_capacity(4);
-    if action == "buy" {
-        action_plan.push(format!(
-            "Gunakan LIMIT ORDER (Maker) — cicil 40% di harga saat ini dan antre 60% di area pullback ({}) agar tidak langsung minus oleh spread ({:.2}%).",
-            limit_entry_str, live_spread_pct
-        ));
-        action_plan.push(format!(
-            "Begitu order terisi, langsung pasang antrean jual TP 1 (+{:.1}%) untuk 50% koin agar cuan bersih menutup biaya Indodax ({:.2}%).",
-            deep.tp1_pct, total_cost_pct
-        ));
-        action_plan.push(format!(
-            "Wajib Cut Loss disiplin jika candle 5m tutup di bawah SL (-{:.1}%) — jangan pernah berharap harga balik tanpa batas rugi.",
-            deep.sl_pct
-        ));
-    } else {
-        action_plan.push(
-            "TIDAK MASUK = MENYELAMATKAN MODAL. Trader profesional lebih sering menunggu daripada klik beli setiap menit."
-                .to_string(),
-        );
-        action_plan.push(
-            "Buka tab 'Saran Buy Hari Ini' atau tunggu BTC/IDR stabil dulu — hindari scalping koin saat pasar Indodax didominasi merah."
-                .to_string(),
-        );
-        action_plan.push(format!(
-            "Selalu gunakan timeframe 5m (bukan 1m) dan pilih Limit Order agar biaya awal Anda tidak langsung tergerus -{:.2}% (Spread + Fee).",
-            total_cost_pct
-        ));
-    }
+    // 9. Proyeksi Arah Ke Depan Spesifik Timeframe (Skenario Naik vs Skenario Batal)
+    let bullish_scenario = format!(
+        "Selama chart {}m bertahan di atas Support {}, dalam {} ke depan harga berpeluang menguji TP 1 {} (+{:.2}%) hingga TP 2 {} (+{:.2}%).",
+        timeframe, swing_low_str, horizon_text, tp1_str, realistic_tp1_pct, tp2_str, realistic_tp2_pct
+    );
+
+    let bearish_scenario = format!(
+        "Skenario BATAL jika candle {}m tutup di bawah {}. Harga berisiko lanjut melemah — segera Cut Loss disiplin di {} (-{:.2}%) agar rugi tidak melebar.",
+        timeframe, swing_low_str, sl_str, realistic_sl_pct
+    );
+
+    // 10. Langkah Eksekusi Harian yang Nyata & Realistis
+    let action_plan = vec![
+        format!(
+            "Antre LIMIT ORDER (bukan Instant/Market) di {} ({:+.2}% dari harga live) agar tidak langsung rugi spread {:.2}%.",
+            entry_str, entry_discount_pct, live_spread_pct
+        ),
+        format!(
+            "Begitu terbeli, langsung pasang antrean jual TP 1 di {} (+{:.2}% kotor / estimasi +{:.2}% bersih setelah fee) — ambil profit cepat sesuai durasi {}m ({}).",
+            tp1_str, realistic_tp1_pct, realistic_tp1_net_pct, timeframe, horizon_text
+        ),
+        format!(
+            "Jika harga tembus TP 1, sisakan sebagian kecil menuju TP 2 ({}), atau jual 100% di TP 1 jika BTC masih merah agar profit harian langsung aman di saldo Rupiah.",
+            tp2_str
+        ),
+        format!(
+            "Disiplin Cut Loss di {} (-{:.2}%). Target realistis harian: cukup 1–3 setup bersih (+0,8% s/d +1,5% bersih per transaksi), lalu berhenti saat target tercapai.",
+            sl_str, realistic_sl_pct
+        ),
+    ];
 
     TradeAdvisor {
         action,
         action_label,
+        setup_type,
+        timeframe_label,
         safety_score,
         order_type,
+        ideal_entry_price,
+        entry_discount_pct,
+        realistic_tp1_price,
+        realistic_tp1_pct,
+        realistic_tp1_net_pct,
+        realistic_tp2_price,
+        realistic_tp2_pct,
+        realistic_sl_price,
+        realistic_sl_pct,
+        swing_low,
+        swing_high,
+        bullish_scenario,
+        bearish_scenario,
         mtf_trend_15m,
         mtf_summary,
         candle_pattern,
