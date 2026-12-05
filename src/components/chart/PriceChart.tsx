@@ -103,6 +103,18 @@ export const PriceChart: React.FC<PriceChartProps> = ({
       localization: {
         locale: 'id-ID',
       },
+      // Memungkinkan scroll vertikal halaman di iOS & Android tanpa terperangkap di area chart
+      handleScroll: {
+        mouseWheel: true,
+        pressedMouseMove: true,
+        horzTouchDrag: true,
+        vertTouchDrag: false,
+      },
+      handleScale: {
+        axisPressedMouseMove: true,
+        mouseWheel: true,
+        pinch: true,
+      },
       width: container.clientWidth,
       height: container.clientHeight || 380,
     });

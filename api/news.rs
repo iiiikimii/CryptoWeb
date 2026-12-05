@@ -19,8 +19,8 @@ async fn handler(_req: Request) -> Result<Response<ResponseBody>, Error> {
             let response = Response::builder()
                 .status(200)
                 .header("Content-Type", "application/json; charset=utf-8")
-                // Cache CDN 60 detik + SWR 120 detik agar cepat & ramah terhadap RSS feed
-                .header("Cache-Control", "s-maxage=60, stale-while-revalidate=120")
+                // Cache CDN 15 detik + SWR 30 detik agar berita selalu segar & real-time
+                .header("Cache-Control", "s-maxage=15, stale-while-revalidate=30")
                 .header("Access-Control-Allow-Origin", "*")
                 .body(ResponseBody::from(body))?;
             Ok(response)

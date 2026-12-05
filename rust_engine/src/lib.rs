@@ -43,13 +43,14 @@ pub fn parse_query_params(query: Option<&str>) -> HashMap<String, String> {
     map
 }
 
-/// Membersihkan parameter `pair` agar hanya berisi karakter alfanumerik aman (default: `"solidr"`).
+/// Membersihkan parameter `pair` agar hanya berisi karakter alfanumerik aman (maks 20 karakter, default: `"solidr"`).
 pub fn sanitize_pair(raw: Option<&str>) -> String {
     let cleaned: String = raw
         .unwrap_or("solidr")
         .chars()
         .filter(|c| c.is_ascii_alphanumeric())
         .map(|c| c.to_ascii_lowercase())
+        .take(20)
         .collect();
 
     if cleaned.len() >= 4 && cleaned.ends_with("idr") {
@@ -225,27 +226,44 @@ pub async fn build_market_response(
 
     let client = IndodaxClient::new()?;
 
-    let (candles, depth, trades, summaries) = tokio::try_join!(
+    let (mut candles, depth, trades, summaries) = tokio::try_join!(
         client.fetch_ohlcv(&pair_upper, &timeframe),
         client.fetch_depth(&pair_lower),
         client.fetch_trades(&pair_lower),
         client.fetch_summaries(),
     )?;
 
-    let ema9 = calculate_ema(&candles, 9);
-    let ema21 = calculate_ema(&candles, 21);
-    let ema50 = calculate_ema(&candles, 50);
-    let rsi = calculate_rsi_wilder(&candles, 14);
-
     let now_ts = IndodaxClient::now_unix_secs();
-    let orderbook = analyze_orderbook(&depth, 25);
-    let activity = analyze_trade_activity(&trades, now_ts);
-
     let ticker = summaries.tickers.get(&ticker_key);
     let last_from_candle = candles.last().map(|c| c.close).unwrap_or(0.0);
     let last_price = ticker
         .map(|t| if t.last > 0.0 { t.last } else { last_from_candle })
         .unwrap_or(last_from_candle);
+
+    // Sinkronkan harga live ticker ke candle aktif terakhir agar grafik candlestick
+    // dan 7 indikator teknikal bergerak persis real-time mengikuti harga terbaru Indodax.
+    let tf_secs: i64 = timeframe.parse::<i64>().unwrap_or(1).max(1) * 60;
+    if last_price > 0.0 {
+        if let Some(last_candle) = candles.last_mut() {
+            if now_ts - last_candle.time <= tf_secs * 2 {
+                last_candle.close = last_price;
+                if last_price > last_candle.high {
+                    last_candle.high = last_price;
+                }
+                if last_price < last_candle.low {
+                    last_candle.low = last_price;
+                }
+            }
+        }
+    }
+
+    let ema9 = calculate_ema(&candles, 9);
+    let ema21 = calculate_ema(&candles, 21);
+    let ema50 = calculate_ema(&candles, 50);
+    let rsi = calculate_rsi_wilder(&candles, 14);
+
+    let orderbook = analyze_orderbook(&depth, 25);
+    let activity = analyze_trade_activity(&trades, now_ts);
 
     let price_24h = summaries
         .prices_24h

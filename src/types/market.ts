@@ -217,6 +217,7 @@ export interface NewsItem {
   link: string;
   source: string;
   publishedAt: string;
+  publishedTs?: number;
   sentiment: IndicatorBias;
   sentimentLabel: string;
   mentionedCoins: string[];

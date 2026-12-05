@@ -14,7 +14,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import type { NewsResponse, ScreenerCoin } from '../../types/market';
-import { formatIdrPrice, formatPercent } from '../../utils/formatters';
+import { formatIdrPrice, formatPercent, formatWibTime } from '../../utils/formatters';
 import { TokenAvatar } from '../common/TokenAvatar';
 
 interface MarketNewsHubProps {
@@ -104,6 +104,23 @@ function formatCountdownMinutes(diffMinutes: number): string {
   const m = total % 60;
   if (h === 0) return `${m} menit`;
   return `${h} jam ${m} mnt`;
+}
+
+/** Validasi ketat tautan eksternal agar aman dari skema berbahaya (anti-XSS). */
+function getSafeHref(url: string): string {
+  const trimmed = url.trim();
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  return '#';
+}
+
+/** Format waktu relatif Bahasa Indonesia ("Baru saja", "5 mnt lalu", "2 jam lalu"). */
+function formatRelativeTimeId(tsSecs?: number): string {
+  if (!tsSecs || tsSecs <= 0) return 'Terbaru';
+  const diff = Math.max(0, Math.floor(Date.now() / 1000) - tsSecs);
+  if (diff < 60) return 'Baru saja';
+  if (diff < 3600) return `${Math.floor(diff / 60)} mnt lalu`;
+  if (diff < 86400) return `${Math.floor(diff / 3600)} jam lalu`;
+  return `${Math.floor(diff / 86400)} hari lalu`;
 }
 
 export const MarketNewsHub: React.FC<MarketNewsHubProps> = ({
@@ -404,11 +421,15 @@ export const MarketNewsHub: React.FC<MarketNewsHubProps> = ({
       {/* 3. Feed Berita Pasar Crypto Real-Time */}
       <section className="rounded-2xl border border-white/[0.06] bg-[#12161F] p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Newspaper className="w-4 h-4 text-sky-400" />
             <h2 className="text-base font-bold text-white">
-              Berita Crypto Real-Time (Cointelegraph · Decrypt · CryptoNews)
+              Berita Crypto Real-Time
             </h2>
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/25 text-emerald-400">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+              Auto-update 15 dtk · {formatWibTime(news?.updatedAt ?? null)} WIB
+            </span>
           </div>
 
           <div className="flex items-center gap-1.5">
@@ -458,7 +479,13 @@ export const MarketNewsHub: React.FC<MarketNewsHubProps> = ({
                 >
                   <div className="space-y-2">
                     <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                      <span className="font-semibold text-zinc-400">{art.source}</span>
+                      <div className="flex items-center gap-2">
+                        <span className="font-semibold text-zinc-300">{art.source}</span>
+                        <span className="text-zinc-600">·</span>
+                        <span className="text-zinc-500">
+                          {formatRelativeTimeId(art.publishedTs)}
+                        </span>
+                      </div>
                       <span
                         className={`px-2 py-0.5 rounded-full font-semibold border ${sentStyle}`}
                       >
@@ -467,7 +494,7 @@ export const MarketNewsHub: React.FC<MarketNewsHubProps> = ({
                     </div>
 
                     <a
-                      href={art.link}
+                      href={getSafeHref(art.link)}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="block text-sm font-bold text-white hover:text-emerald-300 transition-colors leading-snug"
@@ -501,7 +528,7 @@ export const MarketNewsHub: React.FC<MarketNewsHubProps> = ({
                     </div>
 
                     <a
-                      href={art.link}
+                      href={getSafeHref(art.link)}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="inline-flex items-center gap-1 text-[11px] font-semibold text-zinc-400 hover:text-white"

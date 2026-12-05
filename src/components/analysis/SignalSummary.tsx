@@ -5,7 +5,7 @@
  * dan Saran Real-Time Entry, Take Profit (TP) & Stop Loss (SL).
  */
 
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Minus, Star } from 'lucide-react';
 import type { MarketResponse } from '../../types/market';
 import {
@@ -36,6 +36,22 @@ export const SignalSummary: React.FC<SignalSummaryProps> = ({
   isFavorite,
   onToggleFavorite,
 }) => {
+  const prevPriceRef = useRef<{ pair: string; price: number } | null>(null);
+  const [priceFlash, setPriceFlash] = useState<'up' | 'down' | null>(null);
+
+  // Sorot kilas hijau/merah halus setiap kali harga live bergerak naik/turun
+  useEffect(() => {
+    if (!market || market.lastPrice <= 0) return;
+    const prev = prevPriceRef.current;
+    if (prev && prev.pair === market.pair && prev.price !== market.lastPrice) {
+      setPriceFlash(market.lastPrice > prev.price ? 'up' : 'down');
+      const id = window.setTimeout(() => setPriceFlash(null), 650);
+      prevPriceRef.current = { pair: market.pair, price: market.lastPrice };
+      return () => window.clearTimeout(id);
+    }
+    prevPriceRef.current = { pair: market.pair, price: market.lastPrice };
+  }, [market?.pair, market?.lastPrice]);
+
   const analysis = useMemo(() => {
     if (!market) return null;
 
@@ -198,7 +214,15 @@ export const SignalSummary: React.FC<SignalSummaryProps> = ({
             </div>
 
             <div className="flex flex-wrap items-baseline gap-2.5 mt-0.5">
-              <span className="text-2xl sm:text-3xl font-extrabold font-mono num-tabular text-white tracking-tight">
+              <span
+                className={`text-2xl sm:text-3xl font-extrabold font-mono num-tabular tracking-tight transition-colors duration-300 ${
+                  priceFlash === 'up'
+                    ? 'text-emerald-400'
+                    : priceFlash === 'down'
+                      ? 'text-rose-400'
+                      : 'text-white'
+                }`}
+              >
                 {market ? formatIdrPrice(market.lastPrice) : 'Memuat...'}
               </span>
               {market && (

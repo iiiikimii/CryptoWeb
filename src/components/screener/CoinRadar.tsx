@@ -127,8 +127,8 @@ export const CoinRadar: React.FC<CoinRadarProps> = ({
               setSearchQuery(e.target.value);
               setVisibleCount(PAGE_SIZE);
             }}
-            placeholder="Cari koin Indodax (BTC, PEPE, TON, HYPE...)"
-            className="w-full rounded-full border border-white/[0.08] bg-[#0C1017] focus:border-emerald-500/50 pl-10 pr-9 py-2 text-xs sm:text-sm text-white placeholder:text-zinc-500 focus:outline-none"
+            placeholder="Cari koin Indodax (BTC, PEPE, TON...)"
+            className="w-full rounded-full border border-white/[0.08] bg-[#0C1017] focus:border-emerald-500/50 pl-10 pr-9 py-2 text-[16px] sm:text-sm text-white placeholder:text-zinc-500 focus:outline-none"
           />
           {searchQuery && (
             <button

@@ -124,8 +124,8 @@ export const Header: React.FC<HeaderProps> = ({
           : { dot: 'bg-rose-500', label: 'Terputus', text: 'text-rose-400' };
 
   return (
-    <header className="sticky top-0 z-40 border-b border-white/[0.06] bg-[#0B0E14]/90 backdrop-blur-xl">
-      <div className="max-w-[1480px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3 sm:gap-5">
+    <header className="sticky top-0 z-40 border-b border-white/[0.06] bg-[#0B0E14]/90 backdrop-blur-xl safe-top">
+      <div className="max-w-[1480px] mx-auto px-3.5 sm:px-6 h-16 flex items-center justify-between gap-2.5 sm:gap-5">
         {/* Kiri: Logo Pengguna (public/images/logo.jpg) + Brand */}
         <div className="flex items-center gap-2.5 shrink-0">
           <img
@@ -162,8 +162,8 @@ export const Header: React.FC<HeaderProps> = ({
                 setQuery(e.target.value);
                 setSearchOpen(true);
               }}
-              placeholder={`Cari dari ${allCoins.length} koin Indodax (BTC, PEPE, TON, HYPE...)`}
-              className="w-full bg-transparent text-xs sm:text-sm text-white placeholder:text-zinc-500 focus:outline-none"
+              placeholder={`Cari ${allCoins.length} koin Indodax...`}
+              className="w-full bg-transparent text-[16px] sm:text-sm text-white placeholder:text-zinc-500 focus:outline-none"
             />
             {query ? (
               <button

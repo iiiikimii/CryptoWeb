@@ -91,7 +91,7 @@ export const App: React.FC = () => {
 
   return (
     <div
-      className="min-h-screen bg-[#0B0E14] text-zinc-100 flex flex-col overflow-x-clip"
+      className="min-h-[100dvh] bg-[#0B0E14] text-zinc-100 flex flex-col overflow-x-clip"
       style={{
         backgroundImage:
           'radial-gradient(ellipse 75% 32% at 50% -8%, rgba(16, 185, 129, 0.08), transparent)',
@@ -161,8 +161,8 @@ export const App: React.FC = () => {
           onAddFavoriteClick={handleFocusSearch}
         />
 
-        {/* 3. Navigasi 4 Tab Utama */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.06] pb-3">
+        {/* 3. Navigasi 4 Tab Utama (Desktop & Tablet — di HP diganti Bottom Nav Bar native) */}
+        <div className="hidden md:flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.06] pb-3">
           <div className="inline-flex flex-wrap items-center gap-1.5 bg-[#12161F] p-1 rounded-2xl border border-white/[0.06]">
             <button
               type="button"
@@ -400,7 +400,7 @@ export const App: React.FC = () => {
         onClose={() => setIsGuideOpen(false)}
       />
 
-      <footer className="border-t border-white/[0.05] py-4 px-4">
+      <footer className="border-t border-white/[0.05] py-4 pb-24 md:pb-4 px-4">
         <div className="max-w-[1480px] mx-auto flex flex-wrap items-center justify-center gap-2 text-xs text-zinc-500">
           <img
             src="/images/logo.jpg"
@@ -413,6 +413,76 @@ export const App: React.FC = () => {
           </span>
         </div>
       </footer>
+
+      {/* Navigasi Bawah Khusus Mobile (iOS & Android — Ramah Jempol & Safe Area Notch) */}
+      <nav
+        aria-label="Navigasi Mobile"
+        className="md:hidden fixed bottom-0 inset-x-0 z-40 border-t border-white/[0.08] bg-[#0D1119]/95 backdrop-blur-xl safe-bottom"
+      >
+        <div className="grid grid-cols-4 px-2 pt-1.5">
+          <button
+            type="button"
+            onClick={() => {
+              setMainView('studio');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            className={`flex flex-col items-center justify-center gap-1 py-1.5 rounded-xl text-[11px] font-semibold transition-colors ${
+              mainView === 'studio' ? 'text-emerald-400' : 'text-zinc-400'
+            }`}
+          >
+            <BarChart3 className="w-5 h-5" />
+            <span>Chart</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setMainView('picks');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            className={`relative flex flex-col items-center justify-center gap-1 py-1.5 rounded-xl text-[11px] font-semibold transition-colors ${
+              mainView === 'picks' ? 'text-emerald-400' : 'text-zinc-400'
+            }`}
+          >
+            <Target className="w-5 h-5" />
+            <span>Saran Buy</span>
+            {dailyPicks.length > 0 && (
+              <span className="absolute top-1 right-4 w-2 h-2 rounded-full bg-emerald-400" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setMainView('news');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            className={`relative flex flex-col items-center justify-center gap-1 py-1.5 rounded-xl text-[11px] font-semibold transition-colors ${
+              mainView === 'news' ? 'text-emerald-400' : 'text-zinc-400'
+            }`}
+          >
+            <Newspaper className="w-5 h-5" />
+            <span>Berita</span>
+            {newsCallsCount > 0 && (
+              <span className="absolute top-1 right-4 w-2 h-2 rounded-full bg-sky-400" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setMainView('markets');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            className={`flex flex-col items-center justify-center gap-1 py-1.5 rounded-xl text-[11px] font-semibold transition-colors ${
+              mainView === 'markets' ? 'text-emerald-400' : 'text-zinc-400'
+            }`}
+          >
+            <Globe2 className="w-5 h-5" />
+            <span>Pasar</span>
+          </button>
+        </div>
+      </nav>
     </div>
   );
 };

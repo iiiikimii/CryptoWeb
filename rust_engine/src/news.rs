@@ -90,8 +90,16 @@ pub async fn build_news_response() -> Result<NewsResponse, ClientError> {
         }
     }
 
-    // Gabungkan secara selang-seling agar sumber berita bervariasi di bagian atas
-    // dan batasi ke 24 berita terhangat
+    // Urutkan seluruh berita dari waktu publikasi TERBARU (real-time newest-first)
+    articles.sort_by(|a, b| b.published_ts.cmp(&a.published_ts));
+
+    // Hapus duplikat judul persis agar berita selalu segar & beragam
+    let mut seen_titles: std::collections::HashSet<String> = std::collections::HashSet::new();
+    articles.retain(|item| {
+        let key = item.title.to_ascii_lowercase();
+        seen_titles.insert(key)
+    });
+
     articles.truncate(24);
 
     let coin_calls = build_coin_calls(&articles);
@@ -184,10 +192,11 @@ fn parse_rss_items(xml: &str, source: &str, max_items: usize) -> Vec<NewsItem> {
         let raw_desc = extract_tag(item_body, "description").unwrap_or_default();
         let summary = truncate_chars(&clean_xml_text(&raw_desc), 190);
 
-        if title.is_empty() || link.is_empty() {
+        if title.is_empty() || !is_safe_http_url(&link) {
             continue;
         }
 
+        let published_ts = parse_rfc2822_timestamp(&pub_date);
         let combined = format!("{} {}", title, summary);
         let (mentioned_coins, primary_pair) = detect_mentioned_coins(&combined);
         let (sentiment, sentiment_label) = classify_sentiment(&combined);
@@ -200,6 +209,7 @@ fn parse_rss_items(xml: &str, source: &str, max_items: usize) -> Vec<NewsItem> {
             link,
             source: source.to_string(),
             published_at: pub_date,
+            published_ts,
             sentiment,
             sentiment_label,
             mentioned_coins,
@@ -208,6 +218,73 @@ fn parse_rss_items(xml: &str, source: &str, max_items: usize) -> Vec<NewsItem> {
     }
 
     items
+}
+
+/// Validasi ketat URL eksternal agar hanya menerima protokol `https://` atau `http://` (anti-XSS).
+fn is_safe_http_url(url: &str) -> bool {
+    let lower = url.trim().to_ascii_lowercase();
+    (lower.starts_with("https://") || lower.starts_with("http://")) && url.len() <= 2048
+}
+
+/// Parser ringan timestamp RFC-2822 (contoh: `"Sat, 05 Dec 2026 02:30:00 +0000"`) ke UNIX detik
+/// tanpa menambah dependency crate waktu agar build Vercel tetap cepat.
+fn parse_rfc2822_timestamp(raw: &str) -> i64 {
+    let parts: Vec<&str> = raw.split_whitespace().collect();
+    if parts.len() < 5 {
+        return 0;
+    }
+    // Deteksi apakah elemen pertama nama hari ("Sat,") atau langsung tanggal ("05")
+    let offset = if parts[0].ends_with(',') { 1 } else { 0 };
+    if parts.len() < offset + 4 {
+        return 0;
+    }
+    let day: i64 = parts[offset].parse().unwrap_or(0);
+    let month: i64 = match parts[offset + 1].to_ascii_lowercase().as_str() {
+        "jan" => 1,
+        "feb" => 2,
+        "mar" => 3,
+        "apr" => 4,
+        "may" => 5,
+        "jun" => 6,
+        "jul" => 7,
+        "aug" => 8,
+        "sep" => 9,
+        "oct" => 10,
+        "nov" => 11,
+        "dec" => 12,
+        _ => return 0,
+    };
+    let year: i64 = parts[offset + 2].parse().unwrap_or(0);
+    let time_parts: Vec<&str> = parts[offset + 3].split(':').collect();
+    if time_parts.len() < 2 || day <= 0 || year < 2000 {
+        return 0;
+    }
+    let hour: i64 = time_parts[0].parse().unwrap_or(0);
+    let minute: i64 = time_parts[1].parse().unwrap_or(0);
+    let second: i64 = time_parts.get(2).and_then(|s| s.parse().ok()).unwrap_or(0);
+
+    // Hitung hari sejak 1970-01-01 (algoritma Howard Hinnant)
+    let y = year - if month <= 2 { 1 } else { 0 };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let m_adj = if month > 2 { month - 3 } else { month + 9 };
+    let doy = (153 * m_adj + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146097 + doe - 719468;
+
+    let mut utc_secs = days * 86400 + hour * 3600 + minute * 60 + second;
+
+    // Sesuaikan offset timezone (misal "+0700" atau "-0500")
+    if let Some(tz) = parts.get(offset + 4) {
+        if tz.len() == 5 && (tz.starts_with('+') || tz.starts_with('-')) {
+            let sign: i64 = if tz.starts_with('+') { 1 } else { -1 };
+            let tz_h: i64 = tz[1..3].parse().unwrap_or(0);
+            let tz_m: i64 = tz[3..5].parse().unwrap_or(0);
+            utc_secs -= sign * (tz_h * 3600 + tz_m * 60);
+        }
+    }
+
+    utc_secs
 }
 
 fn extract_tag(block: &str, tag: &str) -> Option<String> {

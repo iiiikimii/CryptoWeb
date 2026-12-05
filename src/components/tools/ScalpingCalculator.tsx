@@ -127,7 +127,7 @@ export const ScalpingCalculator: React.FC<ScalpingCalculatorProps> = ({
             step={10000}
             value={capitalInput}
             onChange={(e) => setCapitalInput(e.target.value)}
-            className="w-full bg-[#0C1017] border border-[#232B3A] focus:border-zinc-400 rounded-lg px-2.5 py-1.5 text-sm font-mono num-tabular text-white focus:outline-none"
+            className="w-full bg-[#0C1017] border border-[#232B3A] focus:border-zinc-400 rounded-lg px-2.5 py-2 sm:py-1.5 text-[16px] sm:text-sm font-mono num-tabular text-white focus:outline-none"
           />
         </div>
 
@@ -145,7 +145,7 @@ export const ScalpingCalculator: React.FC<ScalpingCalculatorProps> = ({
               setSyncLivePrice(false);
               setBuyPriceInput(e.target.value);
             }}
-            className="w-full bg-[#0C1017] border border-[#232B3A] focus:border-zinc-400 rounded-lg px-2.5 py-1.5 text-sm font-mono num-tabular text-white focus:outline-none"
+            className="w-full bg-[#0C1017] border border-[#232B3A] focus:border-zinc-400 rounded-lg px-2.5 py-2 sm:py-1.5 text-[16px] sm:text-sm font-mono num-tabular text-white focus:outline-none"
           />
         </div>
 
@@ -161,7 +161,7 @@ export const ScalpingCalculator: React.FC<ScalpingCalculatorProps> = ({
             step={0.01}
             value={totalFeeInput}
             onChange={(e) => setTotalFeeInput(e.target.value)}
-            className="w-full bg-[#0C1017] border border-[#232B3A] focus:border-zinc-400 rounded-lg px-2.5 py-1.5 text-sm font-mono num-tabular text-white focus:outline-none"
+            className="w-full bg-[#0C1017] border border-[#232B3A] focus:border-zinc-400 rounded-lg px-2.5 py-2 sm:py-1.5 text-[16px] sm:text-sm font-mono num-tabular text-white focus:outline-none"
           />
         </div>
       </div>

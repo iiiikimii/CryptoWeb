@@ -1,11 +1,11 @@
 /**
- * Custom hook untuk polling real-time ke Backend Rust Vercel (`/api/market` dan `/api/screener`).
+ * Custom hook polling ultra-responsif ke Backend Rust Vercel (`/api/market` dan `/api/screener`).
  *
- * Fitur ketahanan error & efisiensi:
- * - Interval polling 2 detik pada `/api/market` & 5 detik pada `/api/screener` (seluruh koin IDR + Saran Buy Harian)
- * - Menyimpan cache data terakhir di memori & `sessionStorage` sehingga bila API Indodax lambat
- *   atau gagal, layar tetap menampilkan data terakhir dengan status `"Menyambungkan ulang..."` tanpa crash.
- * - Timeout otomatis (9 detik) + `AbortController` agar request lama segera dibatalkan.
+ * Fitur real-time & ketahanan:
+ * - Harga & grafik aktif di-update setiap 1,5 detik (`1500ms`), seluruh 430+ koin setiap 3 detik (`3000ms`)
+ * - Otomatis menjeda polling saat tab browser tidak aktif (hemat baterai iOS/Android & kuota Vercel)
+ *   dan LANGSUNG mengambil data baru begitu pengguna membuka kembali tab / koneksi internet kembali
+ * - Menyimpan cache data terakhir di memori & `sessionStorage` agar tidak pernah blank saat jaringan lambat
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -31,10 +31,10 @@ interface UseMarketDataResult {
   refetchNow: () => void;
 }
 
-const MARKET_POLL_INTERVAL_MS = 2000;
-const RETRY_POLL_INTERVAL_MS = 2500;
-const SCREENER_POLL_INTERVAL_MS = 5000;
-const FETCH_TIMEOUT_MS = 9000;
+const MARKET_POLL_INTERVAL_MS = 1500;
+const RETRY_POLL_INTERVAL_MS = 2200;
+const SCREENER_POLL_INTERVAL_MS = 3000;
+const FETCH_TIMEOUT_MS = 8500;
 
 const MARKET_CACHE_PREFIX = 'indodax_last_market_';
 const SCREENER_CACHE_KEY = 'indodax_last_screener_v2';
@@ -74,7 +74,7 @@ function writeCachedScreener(data: ScreenerResponse): void {
   try {
     window.sessionStorage.setItem(SCREENER_CACHE_KEY, JSON.stringify(data));
   } catch {
-    // Abaikan jika sessionStorage penuh (400+ koin cukup kecil ~60KB, tapi tetap aman di try/catch)
+    // Abaikan jika sessionStorage penuh
   }
 }
 
@@ -110,7 +110,7 @@ export function useMarketData(
     setManualTrigger((prev) => prev + 1);
   }, []);
 
-  // 1. Polling endpoint `/api/market?pair={pair}&tf={tf}` setiap 2 detik
+  // 1. Polling endpoint `/api/market?pair={pair}&tf={tf}` setiap 1,5 detik
   useEffect(() => {
     const requestKey = `${pair}:${timeframe}`;
     activeKeyRef.current = requestKey;
@@ -131,7 +131,20 @@ export function useMarketData(
 
     setConnectionState(latestMarketRef.current ? 'reconnecting' : 'connecting');
 
+    const scheduleNext = (delay: number) => {
+      if (timerId !== undefined) window.clearTimeout(timerId);
+      if (!isCancelled && activeKeyRef.current === requestKey) {
+        timerId = window.setTimeout(fetchMarket, delay);
+      }
+    };
+
     const fetchMarket = async () => {
+      // Hemat baterai HP saat tab di-background
+      if (document.hidden) {
+        scheduleNext(MARKET_POLL_INTERVAL_MS);
+        return;
+      }
+
       controller.abort();
       controller = new AbortController();
       const timeoutId = window.setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
@@ -140,7 +153,7 @@ export function useMarketData(
       try {
         const res = await fetch(
           `/api/market?pair=${encodeURIComponent(pair)}&tf=${encodeURIComponent(timeframe)}`,
-          { signal: controller.signal }
+          { signal: controller.signal, cache: 'no-store' }
         );
 
         if (!res.ok) {
@@ -149,7 +162,7 @@ export function useMarketData(
             const errJson = (await res.json()) as { error?: string; detail?: string };
             detail = errJson.detail || errJson.error || detail;
           } catch {
-            // Abaikan body non-JSON
+            // Abaikan non-JSON
           }
           throw new Error(detail);
         }
@@ -173,54 +186,70 @@ export function useMarketData(
 
         const isAbortTimeout = err instanceof DOMException && err.name === 'AbortError';
         const msg = isAbortTimeout
-          ? 'Respon API Indodax sedang lambat (timeout)'
+          ? 'Respon API Indodax sedang lambat'
           : err instanceof Error
             ? err.message
-            : 'Koneksi ke Rust Engine terganggu';
+            : 'Koneksi ke server terganggu';
 
-        if (latestMarketRef.current !== null) {
-          setConnectionState('reconnecting');
-        } else {
-          setConnectionState('error');
-        }
+        setConnectionState(latestMarketRef.current !== null ? 'reconnecting' : 'error');
         setErrorMessage(msg);
         setIsLoadingMarket(false);
         nextDelay = RETRY_POLL_INTERVAL_MS;
       } finally {
         window.clearTimeout(timeoutId);
-        if (!isCancelled && activeKeyRef.current === requestKey) {
-          timerId = window.setTimeout(fetchMarket, nextDelay);
-        }
+        scheduleNext(nextDelay);
       }
     };
 
+    const handleWake = () => {
+      if (!document.hidden && !isCancelled) {
+        if (timerId !== undefined) window.clearTimeout(timerId);
+        fetchMarket();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleWake);
+    window.addEventListener('online', handleWake);
     fetchMarket();
 
     return () => {
       isCancelled = true;
+      document.removeEventListener('visibilitychange', handleWake);
+      window.removeEventListener('online', handleWake);
       controller.abort();
-      if (timerId !== undefined) {
-        window.clearTimeout(timerId);
-      }
+      if (timerId !== undefined) window.clearTimeout(timerId);
     };
   }, [pair, timeframe, manualTrigger]);
 
-  // 2. Polling endpoint `/api/screener` setiap 5 detik untuk seluruh koin IDR + Saran Buy Harian
+  // 2. Polling endpoint `/api/screener` setiap 3 detik untuk seluruh 430+ koin + Saran Buy Harian
   useEffect(() => {
     let isCancelled = false;
     let timerId: number | undefined;
     let controller = new AbortController();
 
+    const scheduleNext = (delay: number) => {
+      if (timerId !== undefined) window.clearTimeout(timerId);
+      if (!isCancelled) {
+        timerId = window.setTimeout(fetchScreener, delay);
+      }
+    };
+
     const fetchScreener = async () => {
+      if (document.hidden) {
+        scheduleNext(SCREENER_POLL_INTERVAL_MS);
+        return;
+      }
+
       controller.abort();
       controller = new AbortController();
       const timeoutId = window.setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
 
       try {
-        const res = await fetch('/api/screener', { signal: controller.signal });
-        if (!res.ok) {
-          throw new Error(`HTTP ${res.status}`);
-        }
+        const res = await fetch('/api/screener', {
+          signal: controller.signal,
+          cache: 'no-store',
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = (await res.json()) as ScreenerResponse;
         if (!isCancelled && Array.isArray(data.coins) && data.coins.length > 0) {
           writeCachedScreener(data);
@@ -231,25 +260,30 @@ export function useMarketData(
           setIsLoadingScreener(false);
         }
       } catch {
-        if (!isCancelled) {
-          setIsLoadingScreener(false);
-        }
+        if (!isCancelled) setIsLoadingScreener(false);
       } finally {
         window.clearTimeout(timeoutId);
-        if (!isCancelled) {
-          timerId = window.setTimeout(fetchScreener, SCREENER_POLL_INTERVAL_MS);
-        }
+        scheduleNext(SCREENER_POLL_INTERVAL_MS);
       }
     };
 
+    const handleWake = () => {
+      if (!document.hidden && !isCancelled) {
+        if (timerId !== undefined) window.clearTimeout(timerId);
+        fetchScreener();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleWake);
+    window.addEventListener('online', handleWake);
     fetchScreener();
 
     return () => {
       isCancelled = true;
+      document.removeEventListener('visibilitychange', handleWake);
+      window.removeEventListener('online', handleWake);
       controller.abort();
-      if (timerId !== undefined) {
-        window.clearTimeout(timerId);
-      }
+      if (timerId !== undefined) window.clearTimeout(timerId);
     };
   }, [manualTrigger]);
 

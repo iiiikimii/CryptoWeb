@@ -1,13 +1,15 @@
 /**
- * Custom hook untuk mengambil berita pasar crypto real-time, Fear & Greed Index,
- * serta "Calling Koin dari Berita Hari Ini" dari endpoint Rust `/api/news` (polling tiap 60 detik).
+ * Custom hook berita pasar crypto real-time (`/api/news`):
+ * - Auto-update cepat setiap 15 detik (sinkron dengan CDN cache `s-maxage=15`)
+ * - Otomatis refresh instan saat pengguna kembali ke tab browser / koneksi pulih
+ * - Menyimpan cache terakhir di `sessionStorage` agar berita tetap tampil meski jaringan melambat
  */
 
 import { useCallback, useEffect, useState } from 'react';
 import type { NewsResponse } from '../types/market';
 
-const NEWS_CACHE_KEY = 'indodax_news_cache_v1';
-const NEWS_POLL_MS = 60_000;
+const NEWS_CACHE_KEY = 'indodax_news_cache_v2';
+const NEWS_POLL_MS = 15_000;
 
 function readCachedNews(): NewsResponse | null {
   try {
@@ -33,13 +35,28 @@ export function useMarketNews() {
     let timerId: number | undefined;
     let controller = new AbortController();
 
+    const scheduleNext = () => {
+      if (timerId !== undefined) window.clearTimeout(timerId);
+      if (!cancelled) {
+        timerId = window.setTimeout(load, NEWS_POLL_MS);
+      }
+    };
+
     const load = async () => {
+      if (document.hidden) {
+        scheduleNext();
+        return;
+      }
+
       controller.abort();
       controller = new AbortController();
-      const timeoutId = window.setTimeout(() => controller.abort(), 10_000);
+      const timeoutId = window.setTimeout(() => controller.abort(), 9_000);
 
       try {
-        const res = await fetch('/api/news', { signal: controller.signal });
+        const res = await fetch('/api/news', {
+          signal: controller.signal,
+          cache: 'no-store',
+        });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = (await res.json()) as NewsResponse;
         if (!cancelled) {
@@ -60,16 +77,25 @@ export function useMarketNews() {
         }
       } finally {
         window.clearTimeout(timeoutId);
-        if (!cancelled) {
-          timerId = window.setTimeout(load, NEWS_POLL_MS);
-        }
+        scheduleNext();
       }
     };
 
+    const handleWake = () => {
+      if (!document.hidden && !cancelled) {
+        if (timerId !== undefined) window.clearTimeout(timerId);
+        load();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleWake);
+    window.addEventListener('online', handleWake);
     load();
 
     return () => {
       cancelled = true;
+      document.removeEventListener('visibilitychange', handleWake);
+      window.removeEventListener('online', handleWake);
       controller.abort();
       if (timerId !== undefined) window.clearTimeout(timerId);
     };

@@ -393,6 +393,7 @@ pub struct NewsItem {
     pub link: String,
     pub source: String,
     pub published_at: String,
+    pub published_ts: i64,
     pub sentiment: String, // "bullish" | "bearish" | "neutral"
     pub sentiment_label: String,
     pub mentioned_coins: Vec<String>, // misal ["BTC", "SOL"]
