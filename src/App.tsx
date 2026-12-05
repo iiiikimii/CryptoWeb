@@ -284,6 +284,7 @@ export const App: React.FC = () => {
                   ema21={market?.ema21 ?? []}
                   ema50={market?.ema50 ?? []}
                   lastPrice={market?.lastPrice ?? 0}
+                  tradePlan={market?.tradePlan}
                   isLoading={isLoadingMarket}
                 />
 

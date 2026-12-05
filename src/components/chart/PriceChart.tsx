@@ -1,16 +1,22 @@
 /**
- * Grafik Candlestick real-time menggunakan TradingView `lightweight-charts` (v4).
- * Desain terminal modern bersih dengan EMA 9 (biru), EMA 21 (oranye), timeframe 1m/3m/5m,
- * dan fallback rapi bila koin sangat sepi belum memiliki candle terbaru.
+ * Grafik Candlestick real-time (100% data Indodax) dengan keterangan lengkap semua garis
+ * agar trader pemula mudah membaca dan menganalisis:
+ * - Candle Hijau (Naik) & Merah (Turun)
+ * - Garis Biru Penuh: EMA 9 (Tren Cepat)
+ * - Garis Oranye Penuh: EMA 21 (Tren Menengah)
+ * - Garis Ungu Putus-Putus: EMA 50 (Tren Utama)
+ * - Garis Putus-Putus Horizontal: Harga Live Sekarang
+ * - Garis Target TP (Hijau) & Stop Loss SL (Merah) yang bisa diaktifkan/matikan
  */
 
-import React, { useEffect, useMemo, useRef } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ColorType,
   CrosshairMode,
   LineStyle,
   createChart,
   type IChartApi,
+  type IPriceLine,
   type ISeriesApi,
   type UTCTimestamp,
 } from 'lightweight-charts';
@@ -18,6 +24,7 @@ import type {
   CandlePoint,
   IndicatorPoint,
   TimeframeOption,
+  TradePlan,
 } from '../../types/market';
 import { formatIdrPrice, getPricePrecision } from '../../utils/formatters';
 import { InfoTooltip } from '../common/InfoTooltip';
@@ -32,6 +39,7 @@ interface PriceChartProps {
   ema21: IndicatorPoint[];
   ema50?: IndicatorPoint[];
   lastPrice: number;
+  tradePlan?: TradePlan;
   isLoading: boolean;
 }
 
@@ -51,6 +59,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
   ema21,
   ema50 = [],
   lastPrice,
+  tradePlan,
   isLoading,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -59,7 +68,14 @@ export const PriceChart: React.FC<PriceChartProps> = ({
   const ema9SeriesRef = useRef<ISeriesApi<'Line'> | null>(null);
   const ema21SeriesRef = useRef<ISeriesApi<'Line'> | null>(null);
   const ema50SeriesRef = useRef<ISeriesApi<'Line'> | null>(null);
+  const tpLineRef = useRef<IPriceLine | null>(null);
+  const slLineRef = useRef<IPriceLine | null>(null);
   const lastFittedKeyRef = useRef<string>('');
+
+  const [showEma9, setShowEma9] = useState(true);
+  const [showEma21, setShowEma21] = useState(true);
+  const [showEma50, setShowEma50] = useState(true);
+  const [showTpSl, setShowTpSl] = useState(true);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -68,10 +84,9 @@ export const PriceChart: React.FC<PriceChartProps> = ({
     const chart = createChart(container, {
       layout: {
         background: { type: ColorType.Solid, color: '#12161F' },
-        textColor: '#71717A',
+        textColor: '#94A3B8',
         fontFamily: 'JetBrains Mono, ui-monospace, monospace',
         fontSize: 11,
-        // Sembunyikan watermark logo TradingView agar jelas bahwa 100% data bersumber dari Indodax
         attributionLogo: false,
       },
       grid: {
@@ -81,13 +96,13 @@ export const PriceChart: React.FC<PriceChartProps> = ({
       crosshair: {
         mode: CrosshairMode.Normal,
         vertLine: {
-          color: '#3F4A5F',
+          color: '#475569',
           width: 1,
           style: LineStyle.Dashed,
           labelBackgroundColor: '#1E2534',
         },
         horzLine: {
-          color: '#3F4A5F',
+          color: '#475569',
           width: 1,
           style: LineStyle.Dashed,
           labelBackgroundColor: '#1E2534',
@@ -95,7 +110,8 @@ export const PriceChart: React.FC<PriceChartProps> = ({
       },
       rightPriceScale: {
         borderColor: '#1E2430',
-        scaleMargins: { top: 0.1, bottom: 0.12 },
+        minimumWidth: 84,
+        scaleMargins: { top: 0.12, bottom: 0.12 },
       },
       timeScale: {
         borderColor: '#1E2430',
@@ -105,7 +121,6 @@ export const PriceChart: React.FC<PriceChartProps> = ({
       localization: {
         locale: 'id-ID',
       },
-      // Memungkinkan scroll vertikal halaman di iOS & Android tanpa terperangkap di area chart
       handleScroll: {
         mouseWheel: true,
         pressedMouseMove: true,
@@ -118,7 +133,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
         pinch: true,
       },
       width: container.clientWidth,
-      height: container.clientHeight || 380,
+      height: container.clientHeight || 390,
     });
 
     const candleSeries = chart.addCandlestickSeries({
@@ -179,9 +194,12 @@ export const PriceChart: React.FC<PriceChartProps> = ({
       ema9SeriesRef.current = null;
       ema21SeriesRef.current = null;
       ema50SeriesRef.current = null;
+      tpLineRef.current = null;
+      slLineRef.current = null;
     };
   }, []);
 
+  // Sinkronkan data candlestick & garis EMA 9, 21, 50
   useEffect(() => {
     const candleSeries = candleSeriesRef.current;
     const ema9Series = ema9SeriesRef.current;
@@ -203,9 +221,9 @@ export const PriceChart: React.FC<PriceChartProps> = ({
     const priceFormat = { type: 'price' as const, precision, minMove };
 
     candleSeries.applyOptions({ priceFormat });
-    ema9Series.applyOptions({ priceFormat });
-    ema21Series.applyOptions({ priceFormat });
-    ema50Series.applyOptions({ priceFormat });
+    ema9Series.applyOptions({ priceFormat, visible: showEma9 });
+    ema21Series.applyOptions({ priceFormat, visible: showEma21 });
+    ema50Series.applyOptions({ priceFormat, visible: showEma50 });
 
     const WIB_OFFSET_SECS = 7 * 3600;
 
@@ -245,62 +263,115 @@ export const PriceChart: React.FC<PriceChartProps> = ({
       chart.timeScale().fitContent();
       lastFittedKeyRef.current = currentKey;
     }
-  }, [pair, timeframe, candles, ema9, ema21, ema50, lastPrice]);
+  }, [
+    pair,
+    timeframe,
+    candles,
+    ema9,
+    ema21,
+    ema50,
+    lastPrice,
+    showEma9,
+    showEma21,
+    showEma50,
+  ]);
+
+  // Sinkronkan garis bantu horizontal Target TP (Hijau) & Stop Loss SL (Merah)
+  useEffect(() => {
+    const candleSeries = candleSeriesRef.current;
+    if (!candleSeries) return;
+
+    if (tpLineRef.current) {
+      candleSeries.removePriceLine(tpLineRef.current);
+      tpLineRef.current = null;
+    }
+    if (slLineRef.current) {
+      candleSeries.removePriceLine(slLineRef.current);
+      slLineRef.current = null;
+    }
+
+    if (showTpSl && tradePlan && tradePlan.takeProfitPrice > 0 && tradePlan.stopLossPrice > 0) {
+      tpLineRef.current = candleSeries.createPriceLine({
+        price: tradePlan.takeProfitPrice,
+        color: '#10B981',
+        lineWidth: 1,
+        lineStyle: LineStyle.Dashed,
+        axisLabelVisible: true,
+        title: `TP +${tradePlan.takeProfitPct.toFixed(1)}%`,
+      });
+      slLineRef.current = candleSeries.createPriceLine({
+        price: tradePlan.stopLossPrice,
+        color: '#F43F5E',
+        lineWidth: 1,
+        lineStyle: LineStyle.Dashed,
+        axisLabelVisible: true,
+        title: `SL -${tradePlan.stopLossPct.toFixed(1)}%`,
+      });
+    }
+  }, [showTpSl, tradePlan]);
 
   const emaSummary = useMemo(() => {
     const latestEma9 = ema9.length > 0 ? ema9[ema9.length - 1].value : null;
     const latestEma21 = ema21.length > 0 ? ema21[ema21.length - 1].value : null;
     const latestEma50 = ema50.length > 0 ? ema50[ema50.length - 1].value : null;
-    return { latestEma9, latestEma21, latestEma50 };
+    const trendHint =
+      latestEma9 !== null && latestEma21 !== null && latestEma50 !== null
+        ? latestEma9 > latestEma21 && latestEma21 > latestEma50
+          ? { text: 'Tren Naik Kuat (Biru > Oranye > Ungu)', cls: 'text-emerald-400' }
+          : latestEma9 < latestEma21 && latestEma21 < latestEma50
+            ? { text: 'Tren Turun Kuat (Biru < Oranye < Ungu)', cls: 'text-rose-400' }
+            : { text: 'Tren Transisi / Sideways', cls: 'text-amber-300' }
+        : null;
+    return { latestEma9, latestEma21, latestEma50, trendHint };
   }, [ema9, ema21, ema50]);
 
   return (
     <section className="rounded-2xl border border-white/[0.06] bg-[#12161F] flex flex-col">
-      {/* Toolbar Grafik Minimalis */}
-      <div className="px-4 sm:px-5 py-3 border-b border-white/[0.06] flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-3">
-          <span className="text-sm font-semibold text-white tracking-tight">
+      {/* Toolbar Grafik Atas */}
+      <div className="px-4 sm:px-5 py-3 border-b border-white/[0.06] flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
+          <span className="text-sm font-bold text-white tracking-tight">
             {symbol}
           </span>
 
-          <div className="flex flex-wrap items-center gap-3 text-xs font-mono num-tabular">
+          <div className="flex flex-wrap items-center gap-2.5 text-xs font-mono num-tabular">
             <span className="inline-flex items-center gap-1.5 text-sky-400">
-              <span className="w-2 h-0.5 bg-sky-400 rounded-full" />
-              EMA 9{' '}
-              <span className="text-zinc-300">
+              <span className="w-3 h-0.5 bg-sky-400 rounded-full" />
+              EMA 9:{' '}
+              <span className="text-zinc-200">
                 {emaSummary.latestEma9 !== null
                   ? formatIdrPrice(emaSummary.latestEma9, false)
                   : '-'}
               </span>
             </span>
             <span className="inline-flex items-center gap-1.5 text-amber-400">
-              <span className="w-2 h-0.5 bg-amber-400 rounded-full" />
-              EMA 21{' '}
-              <span className="text-zinc-300">
+              <span className="w-3 h-0.5 bg-amber-400 rounded-full" />
+              EMA 21:{' '}
+              <span className="text-zinc-200">
                 {emaSummary.latestEma21 !== null
                   ? formatIdrPrice(emaSummary.latestEma21, false)
                   : '-'}
               </span>
             </span>
             <span className="hidden sm:inline-flex items-center gap-1.5 text-purple-400">
-              <span className="w-2 h-0.5 bg-purple-400 rounded-full" />
-              EMA 50{' '}
-              <span className="text-zinc-300">
+              <span className="w-3 border-t-2 border-dashed border-purple-400" />
+              EMA 50:{' '}
+              <span className="text-zinc-200">
                 {emaSummary.latestEma50 !== null
                   ? formatIdrPrice(emaSummary.latestEma50, false)
                   : '-'}
               </span>
             </span>
             <InfoTooltip
-              title="EMA 9 & EMA 21"
-              description="Garis rata-rata harga untuk melihat arah tren cepat. Jika EMA 9 (biru) berada di atas EMA 21 (oranye), artinya tren jangka pendek cenderung naik."
+              title="Cara Membaca 3 Garis EMA"
+              description="Jika garis Biru (EMA 9) berada di atas Oranye (EMA 21) dan Ungu (EMA 50), artinya tren sedang naik kuat. Jika Biru di bawah Oranye & Ungu, tren sedang turun."
               align="left"
             />
           </div>
         </div>
 
-        {/* Segmented Control Timeframe */}
-        <div className="inline-flex items-center gap-0.5 bg-[#0A0D13] p-0.5 rounded-lg border border-[#1E2430]">
+        {/* Pemilih Timeframe */}
+        <div className="inline-flex items-center gap-0.5 bg-[#0A0D13] p-0.5 rounded-lg border border-white/[0.08]">
           {TIMEFRAMES.map((tf) => {
             const active = timeframe === tf.value;
             return (
@@ -322,18 +393,18 @@ export const PriceChart: React.FC<PriceChartProps> = ({
       </div>
 
       {/* Kanvas Candlestick */}
-      <div className="relative w-full h-[320px] sm:h-[390px] lg:h-[430px] overflow-hidden rounded-b-2xl">
+      <div className="relative w-full h-[320px] sm:h-[390px] lg:h-[430px] overflow-hidden">
         <div ref={containerRef} className="w-full h-full" />
 
         {isLoading && candles.length === 0 && (
-          <div className="absolute inset-0 bg-[#10141C]/85 flex flex-col items-center justify-center gap-2 text-zinc-400 text-xs">
+          <div className="absolute inset-0 bg-[#12161F]/85 flex flex-col items-center justify-center gap-2 text-zinc-400 text-xs">
             <div className="w-5 h-5 border-2 border-zinc-400 border-t-transparent rounded-full animate-spin" />
-            <span>Memuat data candlestick...</span>
+            <span>Memuat data candlestick Indodax...</span>
           </div>
         )}
 
         {!isLoading && candles.length === 0 && (
-          <div className="absolute inset-0 bg-[#10141C]/90 flex flex-col items-center justify-center gap-1 text-center px-6">
+          <div className="absolute inset-0 bg-[#12161F]/90 flex flex-col items-center justify-center gap-1 text-center px-6">
             <div className="text-sm font-medium text-zinc-200">
               Belum ada candle pada timeframe {timeframe}m
             </div>
@@ -343,6 +414,136 @@ export const PriceChart: React.FC<PriceChartProps> = ({
             </p>
           </div>
         )}
+      </div>
+
+      {/* Keterangan Lengkap Semua Garis pada Chart (Ramah Pemula & Bisa Klik Show/Hide) */}
+      <div className="px-4 sm:px-5 py-3 border-t border-white/[0.06] bg-[#0E121A] rounded-b-2xl space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+            Keterangan Garis pada Chart (Klik untuk Tampil/Sembunyi)
+          </span>
+          {emaSummary.trendHint && (
+            <span className={`text-[11px] font-semibold ${emaSummary.trendHint.cls}`}>
+              {emaSummary.trendHint.text}
+            </span>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2 text-[11px]">
+          {/* Garis EMA 9 */}
+          <button
+            type="button"
+            onClick={() => setShowEma9((v) => !v)}
+            className={`text-left rounded-lg border px-2.5 py-2 flex items-start gap-2 transition-colors ${
+              showEma9
+                ? 'bg-[#131823] border-sky-500/30 text-zinc-200'
+                : 'bg-[#0B0E14] border-white/[0.05] text-zinc-500 opacity-60'
+            }`}
+          >
+            <span className="w-4 h-0.5 bg-sky-400 rounded-full mt-2 shrink-0" />
+            <div>
+              <div className="font-semibold text-sky-400">Garis Biru — EMA 9 (Tren Cepat)</div>
+              <div className="text-[10px] text-zinc-400">
+                Rata-rata 9 candle terakhir, paling cepat bereaksi terhadap perubahan harga.
+              </div>
+            </div>
+          </button>
+
+          {/* Garis EMA 21 */}
+          <button
+            type="button"
+            onClick={() => setShowEma21((v) => !v)}
+            className={`text-left rounded-lg border px-2.5 py-2 flex items-start gap-2 transition-colors ${
+              showEma21
+                ? 'bg-[#131823] border-amber-500/30 text-zinc-200'
+                : 'bg-[#0B0E14] border-white/[0.05] text-zinc-500 opacity-60'
+            }`}
+          >
+            <span className="w-4 h-0.5 bg-amber-400 rounded-full mt-2 shrink-0" />
+            <div>
+              <div className="font-semibold text-amber-400">Garis Oranye — EMA 21 (Menengah)</div>
+              <div className="text-[10px] text-zinc-400">
+                Penunjuk tren menengah; jika Biru memotong ke atas Oranye = sinyal awal naik.
+              </div>
+            </div>
+          </button>
+
+          {/* Garis EMA 50 */}
+          <button
+            type="button"
+            onClick={() => setShowEma50((v) => !v)}
+            className={`text-left rounded-lg border px-2.5 py-2 flex items-start gap-2 transition-colors ${
+              showEma50
+                ? 'bg-[#131823] border-purple-500/30 text-zinc-200'
+                : 'bg-[#0B0E14] border-white/[0.05] text-zinc-500 opacity-60'
+            }`}
+          >
+            <span className="w-4 border-t-2 border-dashed border-purple-400 mt-2 shrink-0" />
+            <div>
+              <div className="font-semibold text-purple-400">
+                Garis Ungu Putus² — EMA 50 (Utama)
+              </div>
+              <div className="text-[10px] text-zinc-400">
+                Penunjuk arah tren besar. Harga di atas Ungu = dominasi tren naik.
+              </div>
+            </div>
+          </button>
+
+          {/* Garis Target TP & SL */}
+          <button
+            type="button"
+            onClick={() => setShowTpSl((v) => !v)}
+            className={`text-left rounded-lg border px-2.5 py-2 flex items-start gap-2 transition-colors ${
+              showTpSl
+                ? 'bg-[#131823] border-emerald-500/25 text-zinc-200'
+                : 'bg-[#0B0E14] border-white/[0.05] text-zinc-500 opacity-60'
+            }`}
+          >
+            <div className="flex flex-col gap-1 mt-1.5 shrink-0">
+              <span className="w-4 border-t border-dashed border-emerald-400" />
+              <span className="w-4 border-t border-dashed border-rose-400" />
+            </div>
+            <div>
+              <div className="font-semibold text-zinc-200">
+                Garis <span className="text-emerald-400">TP</span> &amp;{' '}
+                <span className="text-rose-400">SL</span> Putus-Putus
+              </div>
+              <div className="text-[10px] text-zinc-400">
+                Batas atas Target Profit (Hijau) &amp; batas bawah Cut Loss (Merah) real-time.
+              </div>
+            </div>
+          </button>
+
+          {/* Garis Harga Live */}
+          <div className="rounded-lg border border-white/[0.05] bg-[#131823]/70 px-2.5 py-2 flex items-start gap-2">
+            <span className="w-4 border-t border-dotted border-rose-400 mt-2 shrink-0" />
+            <div>
+              <div className="font-semibold text-zinc-200">
+                Garis Mendatar ke Angka Kanan
+              </div>
+              <div className="text-[10px] text-zinc-400">
+                Posisi Harga Live Indodax saat ini (hijau bila candle naik, merah bila turun).
+              </div>
+            </div>
+          </div>
+
+          {/* Batang Candle Hijau & Merah */}
+          <div className="rounded-lg border border-white/[0.05] bg-[#131823]/70 px-2.5 py-2 flex items-start gap-2">
+            <div className="flex items-center gap-0.5 mt-1 shrink-0">
+              <span className="w-1.5 h-3.5 rounded-sm bg-emerald-500" />
+              <span className="w-1.5 h-3.5 rounded-sm bg-rose-500" />
+            </div>
+            <div>
+              <div className="font-semibold text-zinc-200">
+                Candle <span className="text-emerald-400">Hijau</span> &amp;{' '}
+                <span className="text-rose-400">Merah</span>
+              </div>
+              <div className="text-[10px] text-zinc-400">
+                Hijau = harga tutup lebih tinggi dari buka; Merah = harga turun; garis tipis = ekor High/Low.
+              </div>
+            </div>
+          </div>
+        </div>
       </div>
     </section>
   );
