@@ -1,0 +1,37 @@
+[package]
+name = "indodax-scalping-dashboard"
+version = "0.1.0"
+edition = "2021"
+description = "Backend Rust berkecepatan tinggi untuk Crypto Scalping Dashboard Indodax di Vercel"
+
+# Library inti Rust yang dipisahkan dari handler HTTP (Clean Architecture)
+[lib]
+name = "rust_engine"
+path = "rust_engine/src/lib.rs"
+
+# Setiap endpoint di folder /api dikompilasi sebagai binary mandiri oleh Vercel Rust Runtime
+[[bin]]
+name = "market"
+path = "api/market.rs"
+
+[[bin]]
+name = "screener"
+path = "api/screener.rs"
+
+[dependencies]
+# HTTP client ringan berbasis rustls-tls (tanpa ketergantungan OpenSSL sistem -> compile jauh lebih cepat di Vercel)
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+# Serialisasi & deserialisasi JSON berkecepatan tinggi
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+# Runtime async ringan (hanya fitur yang dibutuhkan, bukan "full" agar hemat waktu build)
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+# Runtime resmi Vercel Serverless Functions untuk Rust (v2)
+vercel_runtime = "2"
+
+# Optimasi ukuran binary dan kecepatan kompilasi untuk deployment produksi di Vercel
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true

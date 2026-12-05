@@ -1,0 +1,19 @@
+# Dependencies & build output Frontend
+node_modules/
+dist/
+.vite/
+
+# Build output Rust
+target/
+Cargo.lock
+
+# Vercel & Environment
+.vercel/
+.env
+.env.local
+.env.*.local
+
+# OS & Editor
+.DS_Store
+Thumbs.db
+*.log
