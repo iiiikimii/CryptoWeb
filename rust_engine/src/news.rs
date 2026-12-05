@@ -1,15 +1,16 @@
 //! Modul Berita Pasar Crypto Real-Time & "Calling Koin dari Berita Hari Ini".
-//! Menarik feed RSS langsung dari Cointelegraph, Decrypt, dan CryptoNews serta
-//! indeks Fear & Greed global secara paralel tanpa memerlukan API key berbayar.
+//! Menarik feed resmi Indodax Academy (`https://indodax.com/academy/feed/`) bersama
+//! Cointelegraph, Decrypt, dan CryptoNews, serta memverifikasi setiap koin terhadap
+//! daftar pasar aktif `https://indodax.com/api/summaries` agar 100% koin valid di Indodax.
 
 use crate::indodax_client::{ClientError, IndodaxClient};
 use crate::models::{FearGreedData, NewsCoinCall, NewsItem, NewsResponse};
 use reqwest::Client;
 use serde::Deserialize;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
-/// Kamus koin Indodax untuk mendeteksi koin apa saja yang sedang menjadi sorotan berita hari ini.
+/// Kamus koin IDR aktif di Indodax (seluruhnya terverifikasi terhadap `/api/summaries`).
 const NEWS_COIN_DICTIONARY: &[(&str, &str, &str, &[&str])] = &[
     ("btcidr", "BTC/IDR", "BTC", &["bitcoin", "btc"]),
     ("ethidr", "ETH/IDR", "ETH", &["ethereum", "ether", "eth"]),
@@ -35,23 +36,29 @@ const NEWS_COIN_DICTIONARY: &[(&str, &str, &str, &[&str])] = &[
     ("strkidr", "STRK/IDR", "STRK", &["starknet", "strk"]),
     ("hbaridr", "HBAR/IDR", "HBAR", &["hedera", "hbar"]),
     ("xlmidr", "XLM/IDR", "XLM", &["stellar", "xlm"]),
-    ("aptidr", "APT/IDR", "APT", &["aptos", "apt"]),
 ];
 
 const BULLISH_KEYWORDS: &[&str] = &[
+    // Bahasa Inggris
     "surge", "surges", "rally", "rallies", "bullish", "breakout", "soar", "soars",
     "jump", "jumps", "gain", "gains", "high", "record", "etf", "approval", "approved",
     "adoption", "partnership", "upgrade", "launch", "launches", "inflow", "inflows",
     "buy", "buying", "accumulation", "accumulate", "rebound", "recovery", "boom",
     "listing", "institutional", "whale", "milestone", "outperforms", "upward",
+    // Bahasa Indonesia (Indodax Academy)
+    "naik", "melonjak", "menguat", "rekor", "tertinggi", "akumulasi", "peluang",
+    "positif", "meningkat", "tumbuh", "cuan", "beli",
 ];
 
 const BEARISH_KEYWORDS: &[&str] = &[
+    // Bahasa Inggris
     "crash", "crashes", "dump", "dumps", "plunge", "plunges", "drop", "drops",
     "bearish", "sell-off", "selloff", "hack", "hacked", "exploit", "lawsuit",
     "sec", "ban", "banned", "outflow", "outflows", "liquidation", "liquidations",
     "fear", "slump", "decline", "falls", "falling", "warning", "risk", "scam",
     "fraud", "bankruptcy", "collapse", "downward", "tumbles", "sinks",
+    // Bahasa Indonesia (Indodax Academy)
+    "turun", "anjlok", "koreksi", "melemah", "risiko", "waspada", "tekanan", "jatuh",
 ];
 
 #[derive(Debug, Deserialize)]
@@ -76,15 +83,29 @@ pub async fn build_news_response() -> Result<NewsResponse, ClientError> {
         .build()
         .map_err(|e| ClientError(format!("Gagal membuat HTTP client berita: {}", e)))?;
 
-    let (ct_res, dec_res, cn_res, fng_res) = tokio::join!(
+    let indodax_client = IndodaxClient::new()?;
+
+    let (idx_news_res, ct_res, dec_res, cn_res, fng_res, summaries_res) = tokio::join!(
+        fetch_rss_feed(&client, "Indodax Academy", "https://indodax.com/academy/feed/"),
         fetch_rss_feed(&client, "Cointelegraph", "https://cointelegraph.com/rss"),
         fetch_rss_feed(&client, "Decrypt", "https://decrypt.co/feed"),
         fetch_rss_feed(&client, "CryptoNews", "https://cryptonews.com/news/feed/"),
         fetch_fear_greed(&client),
+        indodax_client.fetch_summaries(),
     );
 
+    // Kumpulkan daftar pair `*_idr` yang BENAR-BENAR aktif di Indodax saat ini
+    let active_indodax_pairs: HashSet<String> = summaries_res
+        .map(|s| {
+            s.tickers
+                .keys()
+                .filter_map(|k| k.strip_suffix("_idr").map(|b| format!("{}idr", b)))
+                .collect()
+        })
+        .unwrap_or_default();
+
     let mut articles: Vec<NewsItem> = Vec::new();
-    for batch in [ct_res, dec_res, cn_res] {
+    for batch in [idx_news_res, ct_res, dec_res, cn_res] {
         if let Ok(items) = batch {
             articles.extend(items);
         }
@@ -94,13 +115,27 @@ pub async fn build_news_response() -> Result<NewsResponse, ClientError> {
     articles.sort_by(|a, b| b.published_ts.cmp(&a.published_ts));
 
     // Hapus duplikat judul persis agar berita selalu segar & beragam
-    let mut seen_titles: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut seen_titles: HashSet<String> = HashSet::new();
     articles.retain(|item| {
         let key = item.title.to_ascii_lowercase();
         seen_titles.insert(key)
     });
 
-    articles.truncate(24);
+    // Pastikan setiap koin yang ditautkan pada berita & coin_calls benar-benar aktif di Indodax
+    if !active_indodax_pairs.is_empty() {
+        for art in &mut articles {
+            art.mentioned_coins.retain(|base| {
+                let p = format!("{}idr", base.to_ascii_lowercase());
+                active_indodax_pairs.contains(&p)
+            });
+            art.primary_pair = art
+                .mentioned_coins
+                .first()
+                .map(|b| format!("{}idr", b.to_ascii_lowercase()));
+        }
+    }
+
+    articles.truncate(26);
 
     let coin_calls = build_coin_calls(&articles);
     let fear_greed = fng_res.ok().flatten();

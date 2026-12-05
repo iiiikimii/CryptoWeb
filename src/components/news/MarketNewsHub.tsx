@@ -480,7 +480,15 @@ export const MarketNewsHub: React.FC<MarketNewsHubProps> = ({
                   <div className="space-y-2">
                     <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
                       <div className="flex items-center gap-2">
-                        <span className="font-semibold text-zinc-300">{art.source}</span>
+                        <span
+                          className={`font-semibold ${
+                            art.source === 'Indodax Academy'
+                              ? 'text-emerald-400'
+                              : 'text-zinc-300'
+                          }`}
+                        >
+                          {art.source}
+                        </span>
                         <span className="text-zinc-600">·</span>
                         <span className="text-zinc-500">
                           {formatRelativeTimeId(art.publishedTs)}
