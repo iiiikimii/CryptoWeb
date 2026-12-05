@@ -14,6 +14,7 @@ import {
   formatCompactIdr,
   formatIdrPrice,
 } from '../../utils/formatters';
+import { InfoTooltip } from '../common/InfoTooltip';
 
 interface OrderbookTranslatorProps {
   orderbook: OrderbookAnalysis | null;
@@ -60,9 +61,14 @@ export const OrderbookTranslator: React.FC<OrderbookTranslatorProps> = ({
 
       {/* Progress Bar Tekanan Beli vs Tekanan Jual */}
       <div className="space-y-1.5">
-        <div className="flex items-center justify-between text-xs font-semibold">
-          <span className="text-emerald-400 font-mono num-tabular">
+        <div className="flex items-center justify-between text-xs font-semibold gap-1">
+          <span className="text-emerald-400 font-mono num-tabular inline-flex items-center gap-1">
             Tekanan Beli {buyerPct.toFixed(1)}%
+            <InfoTooltip
+              title="Buyer vs Seller Pressure"
+              description="Perbandingan total uang Rupiah yang antre beli (hijau) melawan antre jual (merah) di 25 antrean teratas. Hijau lebih besar menandakan dukungan pembeli lebih kuat."
+              align="left"
+            />
           </span>
           <span className="text-rose-400 font-mono num-tabular">
             {sellerPct.toFixed(1)}% Tekanan Jual
@@ -89,6 +95,11 @@ export const OrderbookTranslator: React.FC<OrderbookTranslatorProps> = ({
           <div className="flex items-center gap-1.5 text-[11px] font-semibold text-emerald-300">
             <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
             <span>Tembok Beli (Support)</span>
+            <InfoTooltip
+              title="Tembok Beli (Support)"
+              description="Harga dengan antrean beli terbesar dari pemodal besar. Area ini sering bertindak sebagai lantai penahan agar harga tidak mudah jatuh lebih dalam."
+              align="left"
+            />
           </div>
           <div className="text-base font-bold font-mono num-tabular text-white">
             {orderbook?.strongestBuyWall
@@ -109,6 +120,11 @@ export const OrderbookTranslator: React.FC<OrderbookTranslatorProps> = ({
           <div className="flex items-center gap-1.5 text-[11px] font-semibold text-rose-300">
             <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
             <span>Tembok Jual (Resistance)</span>
+            <InfoTooltip
+              title="Tembok Jual (Resistance)"
+              description="Harga dengan antrean jual terbesar yang berpotensi menghambat kenaikan harga. Ideal dijadikan patokan batas atas untuk memasang target jual (Take Profit)."
+              align="right"
+            />
           </div>
           <div className="text-base font-bold font-mono num-tabular text-white">
             {orderbook?.strongestSellWall

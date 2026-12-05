@@ -9,6 +9,7 @@
 import React from 'react';
 import { Gauge } from 'lucide-react';
 import type { RsiSnapshot } from '../../types/market';
+import { InfoTooltip } from '../common/InfoTooltip';
 
 interface RsiPanelProps {
   rsi: RsiSnapshot | null;
@@ -54,10 +55,15 @@ export const RsiPanel: React.FC<RsiPanelProps> = ({ rsi }) => {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         {/* Kiri: Angka RSI Besar + Badge Sinyal */}
         <div className="flex items-center gap-4">
-          <div className="flex flex-col items-center justify-center min-w-[92px] px-3 py-2 rounded-xl bg-[#0B0E14]/70 border border-white/10">
+          <div className="flex flex-col items-center justify-center min-w-[96px] px-3 py-2 rounded-xl bg-[#0B0E14]/70 border border-white/10">
             <span className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold flex items-center gap-1">
               <Gauge className="w-3 h-3" />
               RSI (14)
+              <InfoTooltip
+                title="RSI (14)"
+                description="Indikator pengukur kejenuhan harga (skala 0–100). Di bawah 30 berarti terlalu murah (jenuh jual), sedangkan di atas 70 berarti terlalu mahal dan rawan turun."
+                align="left"
+              />
             </span>
             <span
               className={`text-3xl font-bold font-mono num-tabular leading-tight mt-0.5 ${theme.number}`}

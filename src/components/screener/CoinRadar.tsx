@@ -44,10 +44,12 @@ export const CoinRadar: React.FC<CoinRadarProps> = ({
         <table className="w-full text-left border-collapse">
           <thead>
             <tr className="border-b border-[#232C3F] bg-[#0F141F] text-[11px] uppercase tracking-wider text-slate-400">
-              <th className="py-2.5 px-4 font-semibold">Koin</th>
-              <th className="py-2.5 px-4 font-semibold text-right">Harga Live (IDR)</th>
-              <th className="py-2.5 px-4 font-semibold text-right">Perubahan 24j</th>
-              <th className="py-2.5 px-4 font-semibold text-right">Volume 24j (IDR)</th>
+              <th className="py-2.5 px-3 sm:px-4 font-semibold">Koin</th>
+              <th className="py-2.5 px-3 sm:px-4 font-semibold text-right">Harga Live</th>
+              <th className="py-2.5 px-3 sm:px-4 font-semibold text-right">24j</th>
+              <th className="py-2.5 px-3 sm:px-4 font-semibold text-right hidden sm:table-cell">
+                Volume 24j (IDR)
+              </th>
               <th className="py-2.5 px-4 font-semibold text-right hidden md:table-cell">
                 Terendah 24j
               </th>
@@ -85,7 +87,7 @@ export const CoinRadar: React.FC<CoinRadarProps> = ({
                         : 'hover:bg-[#181F2E]'
                     }`}
                   >
-                    <td className="py-2.5 px-4">
+                    <td className="py-2.5 px-3 sm:px-4">
                       <div className="flex items-center gap-2">
                         <span
                           className={`w-1.5 h-6 rounded-full ${
@@ -93,7 +95,7 @@ export const CoinRadar: React.FC<CoinRadarProps> = ({
                           }`}
                         />
                         <div>
-                          <div className="flex items-center gap-2">
+                          <div className="flex items-center gap-1.5 sm:gap-2">
                             <span className="font-bold text-white">
                               {coin.symbol}
                             </span>
@@ -110,11 +112,11 @@ export const CoinRadar: React.FC<CoinRadarProps> = ({
                       </div>
                     </td>
 
-                    <td className="py-2.5 px-4 text-right font-mono num-tabular font-semibold text-slate-100">
+                    <td className="py-2.5 px-3 sm:px-4 text-right font-mono num-tabular font-semibold text-slate-100 whitespace-nowrap">
                       {formatIdrPrice(coin.lastPrice)}
                     </td>
 
-                    <td className="py-2.5 px-4 text-right font-mono num-tabular">
+                    <td className="py-2.5 px-3 sm:px-4 text-right font-mono num-tabular whitespace-nowrap">
                       <span
                         className={`inline-block px-2 py-0.5 rounded font-semibold text-xs ${
                           isUp
@@ -126,7 +128,7 @@ export const CoinRadar: React.FC<CoinRadarProps> = ({
                       </span>
                     </td>
 
-                    <td className="py-2.5 px-4 text-right font-mono num-tabular text-slate-300">
+                    <td className="py-2.5 px-3 sm:px-4 text-right font-mono num-tabular text-slate-300 hidden sm:table-cell whitespace-nowrap">
                       {formatCompactIdr(coin.volume24hIdr)}
                     </td>
 

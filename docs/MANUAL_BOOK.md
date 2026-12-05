@@ -12,12 +12,48 @@ Dashboard dirancang dalam tampilan **Single-Screen Dark Mode** agar Anda tidak p
 
 | Panel | Posisi di Layar | Fungsi Utama |
 | :--- | :--- | :--- |
-| **Header** | Paling Atas | Memilih pasangan koin (default `SOL/IDR`), melihat harga live Rupiah, perubahan 24 jam, High/Low/Volume 24j, serta memastikan status **"Live via Rust Engine"** berwarna hijau berkedip. |
-| **Grafik Candlestick + EMA 9 & 21** | Kiri Atas (65%) | Menampilkan pergerakan harga real-time dalam bentuk candle (hijau = naik, merah = turun) beserta 2 garis tren cepat (`EMA 9` biru & `EMA 21` oranye) dan tombol timeframe **1m, 3m, 5m**. |
+| **Header + Panduan Pemula** | Paling Atas | Memilih pasangan koin (default `SOL/IDR`), melihat harga live Rupiah, perubahan 24 jam, tombol **"Panduan Pemula"** (langkah cepat 1-2-3), serta memastikan status **"Live via Rust Engine"** aktif. |
+| **Kesimpulan Sinyal Otomatis** | Kiri Paling Atas | Merangkum RSI(14), EMA 9/21, dan Orderbook menjadi 1 keputusan singkat (**PELUANG BELI**, **SIAP JUAL**, atau **TUNGGU DULU**) lengkap dengan **3 Checklist Otomatis**. |
+| **Grafik Candlestick + EMA 9 & 21** | Kiri Tengah (65%) | Menampilkan pergerakan harga real-time dalam bentuk candle (hijau = naik, merah = turun) beserta 2 garis tren cepat (`EMA 9` biru & `EMA 21` oranye) dan tombol timeframe **1m, 3m, 5m**. |
 | **Panel RSI Pintar** | Kiri Bawah | Menerjemahkan kejenuhan pasar (terlalu murah / terlalu mahal) menjadi angka besar & warna latar otomatis (Hijau / Netral / Merah). |
 | **Orderbook Translator** | Kanan Atas | Mengubah angka antrean beli & jual yang rumit di Indodax menjadi *progress bar* tekanan Beli vs Jual, lokasi **Tembok Paus (Support & Resistance)**, dan kecepatan pasar 1 menit terakhir. |
+| **Simulator Scalping (Paper Trading)** | Kanan Tengah | Mode latihan beli-jual memakai harga live Indodax dengan saldo virtual **Rp 400.000** tanpa risiko (tersimpan otomatis di browser lengkap dengan Win Rate). |
 | **Kalkulator Scalping Indodax** | Kanan Bawah | Menghitung otomatis **Harga BEP (Impas)**, **Target Profit (+1,5%)**, dan **Batas Cut Loss (-1,0%)** lengkap dengan perkiraan Rupiah bersih setelah dipotong biaya transaksi + pajak Indodax (`0,51%`). |
 | **Radar Koin Aktif** | Paling Bawah | Tabel pantauan 12 koin IDR paling likuid di Indodax. Klik baris koin mana saja untuk langsung mengganti grafik utama! |
+
+> **Tips Pemula:** Jika Anda lupa arti istilah seperti **RSI(14)**, **EMA 9 & 21**, **Buyer vs Seller Pressure**, **Tembok Beli/Jual**, atau **Harga BEP**, cukup arahkan kursor atau sentuh ikon tanda tanya **`?`** di samping label tersebut untuk melihat penjelasan instan!
+
+---
+
+## 1B. Cara Membaca Kartu "Kesimpulan Sinyal Otomatis"
+
+Di atas grafik candlestick, terdapat kartu **Kesimpulan Sinyal Otomatis** yang secara langsung menerjemahkan data mentah Rust menjadi 3 status sederhana:
+
+1. **PELUANG BELI (BUY) — Warna Hijau**
+   - Muncul saat **RSI(14) < 32** (harga sudah jenuh jual), **Buyer Pressure > 55%** (antrean beli lebih tebal dari jual), dan pasar tidak dalam kondisi *Sepi*.
+   - Cek juga poin alasan di bawahnya untuk memastikan posisi harga terhadap EMA 9/21 dan Tembok Beli.
+2. **SIAP JUAL / TAKE PROFIT — Warna Merah**
+   - Muncul saat **RSI(14) > 68** (sudah tinggi/rawan koreksi) **atau** harga sudah sangat dekat dengan **Tembok Jual Terkuat (Resistance)**.
+   - Jangan membeli saat status ini muncul; jika sedang memegang koin, siapkan order jual untuk mengamankan profit.
+3. **TUNGGU DULU (WAIT) — Warna Kuning**
+   - Muncul saat RSI masih berada di area netral (`32–68`), tekanan beli belum dominan, atau pasar berstatus **"Sepi"**. Kesabaran adalah kunci agar modal tidak habis termakan fee.
+
+Di bawah status utama, perhatikan **3 Checklist Otomatis** (centang hijau = lolos, silang merah = belum lolos):
+- **RSI di Area Ideal:** Menandakan harga sudah cukup murah secara teknikal (`< 32`).
+- **Pasar Cukup Ramai:** Memastikan transaksi 1 menit terakhir tidak *Sepi*.
+- **Potensi Profit Menutup Fee Indodax:** Mengecek apakah jarak ke Tembok Jual (Resistance) masih cukup lebar (`>= 0,8%`) untuk menutup total fee Indodax `0,51%`.
+
+---
+
+## 1C. Cara Latihan Menggunakan Simulator Scalping (Paper Trading Mode)
+
+Sebelum memakai uang asli di aplikasi Indodax, sangat disarankan berlatih dulu di panel **Simulator Scalping (Paper Trading)**:
+
+1. **Saldo Virtual Awal:** Anda langsung mendapatkan modal latihan **Rp 400.000** yang otomatis tersimpan di `localStorage` browser (tidak hilang meski halaman di-refresh).
+2. **Simulasi Beli Sekarang:** Saat melihat sinyal bagus di grafik, klik tombol hijau **"Simulasi Beli Sekarang"**. Sistem otomatis membeli di harga live Indodax dan memotong simulasi fee beli (`0,255%`).
+3. **Pantau Posisi Berjalan:** Selama posisi terbuka, Anda akan melihat **Harga Beli**, **Harga Live** (terus diperbarui real-time bahkan jika Anda mengintip koin lain), dan **Profit/Rugi Bersih** setelah estimasi fee jual.
+4. **Simulasi Jual Sekarang:** Klik tombol merah untuk menutup posisi. Hasil Rupiah bersih langsung masuk kembali ke saldo virtual dan tercatat di **Riwayat Latihan** beserta persentase **Win Rate** Anda.
+5. **Reset Saldo:** Ingin mengulang latihan dari nol? Klik tombol **Reset Saldo** (klik dua kali untuk konfirmasi) untuk mengembalikan saldo ke Rp 400.000.
 
 ---
 

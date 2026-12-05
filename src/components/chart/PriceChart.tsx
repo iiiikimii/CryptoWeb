@@ -23,6 +23,7 @@ import type {
   TimeframeOption,
 } from '../../types/market';
 import { formatIdrPrice, getPricePrecision } from '../../utils/formatters';
+import { InfoTooltip } from '../common/InfoTooltip';
 
 interface PriceChartProps {
   pair: string;
@@ -224,14 +225,14 @@ export const PriceChart: React.FC<PriceChartProps> = ({
   }, [ema9, ema21]);
 
   return (
-    <section className="rounded-xl border border-[#232C3F] bg-[#121722] overflow-hidden flex flex-col">
+    <section className="rounded-xl border border-[#232C3F] bg-[#121722] flex flex-col">
       {/* Baris Kontrol Grafik: Judul, Legenda EMA 9 & 21, dan Tombol Timeframe */}
-      <div className="px-4 py-2.5 border-b border-[#232C3F] flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-3">
+      <div className="px-3 sm:px-4 py-2.5 border-b border-[#232C3F] flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
           <span className="text-sm font-semibold text-white">{symbol}</span>
 
-          {/* Legenda EMA 9 & EMA 21 */}
-          <div className="flex flex-wrap items-center gap-3 text-xs font-mono num-tabular">
+          {/* Legenda EMA 9 & EMA 21 + Tooltip Edukasi */}
+          <div className="flex flex-wrap items-center gap-2.5 sm:gap-3 text-xs font-mono num-tabular">
             <span className="inline-flex items-center gap-1.5 text-sky-400">
               <span className="w-2.5 h-0.5 bg-sky-400 rounded-full" />
               EMA 9:{' '}
@@ -250,6 +251,11 @@ export const PriceChart: React.FC<PriceChartProps> = ({
                   : '-'}
               </strong>
             </span>
+            <InfoTooltip
+              title="EMA 9 & EMA 21"
+              description="Garis rata-rata harga untuk melihat arah tren cepat. Jika EMA 9 (biru) berada di atas EMA 21 (oranye), artinya tren jangka pendek cenderung naik."
+              align="left"
+            />
           </div>
 
           {emaSummary.latestEma9 !== null && emaSummary.latestEma21 !== null && (
@@ -293,7 +299,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
       </div>
 
       {/* Kanvas Grafik TradingView Lightweight Charts */}
-      <div className="relative w-full h-[330px] sm:h-[380px] lg:h-[400px]">
+      <div className="relative w-full h-[290px] sm:h-[360px] lg:h-[390px] overflow-hidden rounded-b-xl">
         <div ref={containerRef} className="w-full h-full" />
 
         {isLoading && candles.length === 0 && (

@@ -75,14 +75,18 @@ Sesuai aturan Clean Architecture, folder `/api` **tidak boleh berisi rumus matem
 ### D. Frontend React + TypeScript (`/src`)
 - [`src/types/market.ts`](../src/types/market.ts) — Kontrak tipe TypeScript yang sinkron 1:1 dengan `rust_engine/src/models.rs` + daftar `SUPPORTED_COINS`.
 - [`src/utils/formatters.ts`](../src/utils/formatters.ts) — Formatter Rupiah cerdas yang otomatis mendeteksi skala harga (`Rp 853.714.000` untuk BTC vs `Rp 0,051327` untuk PEPE/SHIB), format ringkas (`M`/`Jt`/`Rb`), serta jam WIB (`Asia/Jakarta`).
-- [`src/hooks/useMarketData.ts`](../src/hooks/useMarketData.ts) — Custom hook polling rekursif (`setTimeout` setelah request selesai, bukan `setInterval` buta yang rawan menumpuk) dengan `AbortController` agar perpindahan koin/timeframe tidak pernah menampilkan data lama (*race condition*).
-- [`src/components/layout/Header.tsx`](../src/components/layout/Header.tsx) — Dropdown koin, ticker live 24j, dan status indikator `"Live via Rust Engine"`.
+- [`src/hooks/useMarketData.ts`](../src/hooks/useMarketData.ts) — Custom hook polling rekursif (`setTimeout` setelah request selesai, bukan `setInterval` buta) dengan `AbortController`, timeout 9 detik, serta **cache data terakhir** (memori + `sessionStorage`). Jika API Indodax sedang lambat atau gagal, UI tidak akan kosong/crash melainkan menampilkan data terakhir dengan status `"Menyambungkan ulang..."`.
+- [`src/components/common/InfoTooltip.tsx`](../src/components/common/InfoTooltip.tsx) — Komponen tooltip edukasi `?` yang reusable (mendukung hover di desktop & tap di HP), dipasang pada label RSI(14), EMA 9 & 21, Buyer vs Seller Pressure, Tembok Beli/Jual, dan Harga BEP.
+- [`src/components/layout/Header.tsx`](../src/components/layout/Header.tsx) — Dropdown koin, ticker live 24j, tombol **"Panduan Pemula"**, dan status indikator `"Live via Rust Engine"` / `"Menyambungkan ulang..."`.
+- [`src/components/layout/BeginnerGuideModal.tsx`](../src/components/layout/BeginnerGuideModal.tsx) — Modal panduan ringkas langkah scalping 1-2-3 langsung di dalam aplikasi.
+- [`src/components/analysis/SignalSummary.tsx`](../src/components/analysis/SignalSummary.tsx) — Mesin kesimpulan sinyal di sisi frontend yang menggabungkan output Rust (`rsi.value`, `ema9`/`ema21`, `orderbook.buyerPressurePct`, `strongestSellWall`, dan `activity.level`) menjadi status **PELUANG BELI (BUY)**, **SIAP JUAL / TAKE PROFIT**, atau **TUNGGU DULU (WAIT)** + 3 checklist otomatis.
 - [`src/components/chart/PriceChart.tsx`](../src/components/chart/PriceChart.tsx) — Integrasi TradingView `lightweight-charts`, `ResizeObserver`, konversi sumbu waktu ke WIB (`+7 jam`), `priceFormat` dinamis, dan overlay EMA 9/21.
 - [`src/components/chart/RsiPanel.tsx`](../src/components/chart/RsiPanel.tsx) — Kartu RSI adaptif dengan *gauge bar* 0–30–70–100.
 - [`src/components/analysis/OrderbookTranslator.tsx`](../src/components/analysis/OrderbookTranslator.tsx) — Bar tekanan beli/jual, kartu Support & Resistance, dan badge kecepatan transaksi.
+- [`src/components/tools/PaperTradingSimulator.tsx`](../src/components/tools/PaperTradingSimulator.tsx) — Simulator Paper Trading (saldo virtual Rp 400.000, simulasi beli/jual potong fee `0,255%` per sisi, posisi berjalan real-time lintas koin via `screener`, riwayat latihan & Win Rate) yang dipersistensikan di `localStorage` (`indodax_paper_trading_v1`).
 - [`src/components/tools/ScalpingCalculator.tsx`](../src/components/tools/ScalpingCalculator.tsx) — Kalkulator BEP, TP (+1,5%), SL (-1,0%) bersih setelah fee dengan mode *Auto Live* / *Manual*.
-- [`src/components/screener/CoinRadar.tsx`](../src/components/screener/CoinRadar.tsx) — Tabel 12 koin likuid yang interaktif.
-- [`src/App.tsx`](../src/App.tsx) — Menyusun seluruh komponen dalam grid responsif 12 kolom (8 kolom kiri ~65%, 4 kolom kanan ~35%, tabel radar di bawah).
+- [`src/components/screener/CoinRadar.tsx`](../src/components/screener/CoinRadar.tsx) — Tabel 12 koin likuid yang interaktif & responsif di layar HP.
+- [`src/App.tsx`](../src/App.tsx) — Menyusun seluruh komponen dalam grid responsif 12 kolom (8 kolom kiri ~65%, 4 kolom kanan ~35%, otomatis bertumpuk vertikal di mobile).
 
 ---
 
@@ -138,6 +142,25 @@ Fungsi `analyze_trade_activity` memfilter seluruh transaksi dari `/api/trades/{p
 - `0 – 5` transaksi/menit -> `"Sepi"` (`level: "quiet"`)
 - `6 – 20` transaksi/menit -> `"Normal"` (`level: "normal"`)
 - `> 20` transaksi/menit -> `"Ramai (Cocok Scalping)"` (`level: "busy"`)
+
+### E. Logika Frontend: Signal Summary & Paper Trading Simulator
+
+Kedua fitur edukasi pemula ini berjalan sepenuhnya di sisi Frontend React dengan memanfaatkan JSON ringkas yang sudah dikirim backend Rust (sehingga **tidak menambah satu pun request tambahan** ke Indodax maupun Vercel Serverless):
+
+1. **Kesimpulan Sinyal Otomatis (`src/components/analysis/SignalSummary.tsx`):**
+   - **SIAP JUAL / TAKE PROFIT:** Dipicu jika `rsi.value > 68` **atau** jarak harga live ke `strongestSellWall.price` $\le 0{,}8\%$.
+   - **PELUANG BELI (BUY):** Dipicu jika `rsi.value < 32`, `buyerPressurePct > 55%`, dan `activity.level !== 'quiet'`.
+   - **TUNGGU DULU (WAIT):** Kondisi selain di atas (RSI netral `32–68`, tekanan beli belum dominan, atau pasar sedang `"Sepi"`).
+   - **3 Checklist Otomatis:** Mengevaluasi `RSI < 32`, `activity.level !== 'quiet'`, dan ruang profit menuju Resistance $\ge 0{,}8\%$ (melampaui fee round-trip Indodax `0,51%`).
+
+2. **Paper Trading Simulator (`src/components/tools/PaperTradingSimulator.tsx`):**
+   - Menyimpan objek `{ balanceIdr, position, history }` pada `window.localStorage` dengan kunci `indodax_paper_trading_v1`.
+   - Menggunakan biaya simulasi `PER_SIDE_FEE_RATE = 0.0051 / 2` (`0,255%`) saat **Simulasi Beli** dan **Simulasi Jual**, sehingga PnL latihan mencerminkan kondisi fee riil Indodax.
+   - Jika pengguna membuka posisi pada `SOL/IDR` lalu berpindah melihat grafik `BTC/IDR`, harga live `SOL/IDR` untuk kartu *Posisi Berjalan* otomatis diambil dari data polling `/api/screener` agar kalkulasi PnL tidak terhenti.
+
+3. **Ketahanan Error & Caching (`src/hooks/useMarketData.ts`):**
+   - Setiap respons `/api/market` yang sukses disimpan ke `Map` memori dan `sessionStorage`.
+   - Jika request berikutnya gagal atau melebihi batas waktu (`9 detik`), hook mempertahankan data terakhir dan mengubah `connectionState` menjadi `'reconnecting'` (`"Menyambungkan ulang..."`) tanpa menghapus grafik atau menyebabkan crash.
 
 ---
 

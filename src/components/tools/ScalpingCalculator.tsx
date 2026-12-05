@@ -11,6 +11,7 @@ import {
   formatIdrAmount,
   formatIdrPrice,
 } from '../../utils/formatters';
+import { InfoTooltip } from '../common/InfoTooltip';
 
 interface ScalpingCalculatorProps {
   livePrice: number;
@@ -198,8 +199,13 @@ export const ScalpingCalculator: React.FC<ScalpingCalculatorProps> = ({
         {/* Harga BEP (Impas) */}
         <div className="rounded-lg bg-amber-500/10 border border-amber-500/30 px-3 py-2 flex items-center justify-between gap-2">
           <div>
-            <div className="text-xs font-semibold text-amber-300">
-              Harga BEP (Titik Impas)
+            <div className="text-xs font-semibold text-amber-300 inline-flex items-center gap-1.5">
+              <span>Harga BEP (Titik Impas)</span>
+              <InfoTooltip
+                title="Harga BEP (Break Even Point)"
+                description="Harga jual minimal agar modal Anda kembali utuh setelah dipotong fee beli, fee jual, dan pajak Indodax. Anda baru benar-benar profit jika menjual di atas harga ini."
+                align="left"
+              />
             </div>
             <div className="text-[11px] text-slate-400">
               Jual di atas harga ini baru mulai cuan
