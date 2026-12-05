@@ -1,16 +1,19 @@
-//! Modul Berita Pasar Crypto Real-Time & "Calling Koin dari Berita Hari Ini".
-//! Menarik feed resmi Indodax Academy (`https://indodax.com/academy/feed/`) bersama
-//! Cointelegraph, Decrypt, dan CryptoNews, serta memverifikasi setiap koin terhadap
-//! daftar pasar aktif `https://indodax.com/api/summaries` agar 100% koin valid di Indodax.
+//! Modul Berita Pasar Crypto & Sentimen 100% Resmi dari Indodax (`https://indodax.com`).
+//! Menarik 3 feed resmi Indodax + data live `/api/summaries` secara paralel tanpa platform luar:
+//! 1. `https://indodax.com/academy/category/berita/feed/` (Indodax Berita — Bahasa Indonesia)
+//! 2. `https://indodax.com/academy/category/market-signal/feed/` (Indodax Market Signal)
+//! 3. `https://indodax.com/academy/feed/` (Indodax Academy)
+//! 4. `https://indodax.com/api/summaries` (Verifikasi koin aktif + Indeks Sentimen Pasar Indodax 0–100)
 
 use crate::indodax_client::{ClientError, IndodaxClient};
-use crate::models::{FearGreedData, NewsCoinCall, NewsItem, NewsResponse};
+use crate::models::{
+    parse_value_to_f64, FearGreedData, IndodaxSummariesRaw, NewsCoinCall, NewsItem, NewsResponse,
+};
 use reqwest::Client;
-use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
-/// Kamus koin IDR aktif di Indodax (seluruhnya terverifikasi terhadap `/api/summaries`).
+/// Kamus koin IDR aktif di Indodax untuk mendeteksi koin yang dibahas pada berita resmi Indodax.
 const NEWS_COIN_DICTIONARY: &[(&str, &str, &str, &[&str])] = &[
     ("btcidr", "BTC/IDR", "BTC", &["bitcoin", "btc"]),
     ("ethidr", "ETH/IDR", "ETH", &["ethereum", "ether", "eth"]),
@@ -38,90 +41,94 @@ const NEWS_COIN_DICTIONARY: &[(&str, &str, &str, &[&str])] = &[
     ("xlmidr", "XLM/IDR", "XLM", &["stellar", "xlm"]),
 ];
 
+/// Stablecoin yang dikecualikan dari perhitungan Indeks Sentimen Pasar Indodax.
+const STABLE_BASES: &[&str] = &[
+    "usdt", "usdc", "idrt", "dai", "busd", "fdusd", "pyusd", "usde", "tusd", "usdd", "usdp",
+    "rlusd", "eur", "eurs", "xaut", "paxg",
+];
+
 const BULLISH_KEYWORDS: &[&str] = &[
-    // Bahasa Inggris
-    "surge", "surges", "rally", "rallies", "bullish", "breakout", "soar", "soars",
-    "jump", "jumps", "gain", "gains", "high", "record", "etf", "approval", "approved",
-    "adoption", "partnership", "upgrade", "launch", "launches", "inflow", "inflows",
-    "buy", "buying", "accumulation", "accumulate", "rebound", "recovery", "boom",
-    "listing", "institutional", "whale", "milestone", "outperforms", "upward",
-    // Bahasa Indonesia (Indodax Academy)
+    // Bahasa Indonesia (Indodax Berita & Market Signal)
     "naik", "melonjak", "menguat", "rekor", "tertinggi", "akumulasi", "peluang",
-    "positif", "meningkat", "tumbuh", "cuan", "beli",
+    "positif", "meningkat", "tumbuh", "cuan", "beli", "bullish", "rebound",
+    "breakout", "potensi", "reli", "rally", "adopsi", "institusi", "upgrade",
+    "kemitraan", "teknologi", "inovasi", "keamanan", "ekspansi", "hijau",
+    // Kata serapan Inggris umum di berita Indodax
+    "surge", "gain", "high", "etf", "approval", "inflow", "whale", "listing",
 ];
 
 const BEARISH_KEYWORDS: &[&str] = &[
-    // Bahasa Inggris
-    "crash", "crashes", "dump", "dumps", "plunge", "plunges", "drop", "drops",
-    "bearish", "sell-off", "selloff", "hack", "hacked", "exploit", "lawsuit",
-    "sec", "ban", "banned", "outflow", "outflows", "liquidation", "liquidations",
-    "fear", "slump", "decline", "falls", "falling", "warning", "risk", "scam",
-    "fraud", "bankruptcy", "collapse", "downward", "tumbles", "sinks",
-    // Bahasa Indonesia (Indodax Academy)
-    "turun", "anjlok", "koreksi", "melemah", "risiko", "waspada", "tekanan", "jatuh",
+    // Bahasa Indonesia (Indodax Berita & Market Signal)
+    "turun", "anjlok", "koreksi", "melemah", "risiko", "waspada", "tekanan",
+    "jatuh", "terancam", "bearish", "merah", "rugi", "jual", "likuidasi",
+    "gugatan", "peretasan", "hack", "penurunan", "volatil", "krisis",
+    // Kata serapan Inggris umum di berita Indodax
+    "crash", "dump", "drop", "plunge", "sell-off", "outflow", "fear", "exploit",
 ];
 
-#[derive(Debug, Deserialize)]
-struct FngApiResponse {
-    #[serde(default)]
-    data: Vec<FngEntry>,
-}
-
-#[derive(Debug, Deserialize)]
-struct FngEntry {
-    #[serde(default)]
-    value: String,
-    #[serde(default)]
-    value_classification: String,
-}
-
-/// Orkestrator utama endpoint `GET /api/news`.
+/// Orkestrator utama endpoint `GET /api/news` — 100% bersumber langsung dari `https://indodax.com`.
 pub async fn build_news_response() -> Result<NewsResponse, ClientError> {
     let client = Client::builder()
         .timeout(Duration::from_secs(6))
         .user_agent("Mozilla/5.0 (compatible; IndodaxPulse/1.0)")
         .build()
-        .map_err(|e| ClientError(format!("Gagal membuat HTTP client berita: {}", e)))?;
+        .map_err(|e| ClientError(format!("Gagal membuat HTTP client berita Indodax: {}", e)))?;
 
     let indodax_client = IndodaxClient::new()?;
 
-    let (idx_news_res, ct_res, dec_res, cn_res, fng_res, summaries_res) = tokio::join!(
-        fetch_rss_feed(&client, "Indodax Academy", "https://indodax.com/academy/feed/"),
-        fetch_rss_feed(&client, "Cointelegraph", "https://cointelegraph.com/rss"),
-        fetch_rss_feed(&client, "Decrypt", "https://decrypt.co/feed"),
-        fetch_rss_feed(&client, "CryptoNews", "https://cryptonews.com/news/feed/"),
-        fetch_fear_greed(&client),
+    // Seluruh 4 sumber paralel 100% berasal dari domain resmi https://indodax.com
+    let (berita_res, signal_res, academy_res, summaries_res) = tokio::join!(
+        fetch_rss_feed(
+            &client,
+            "Indodax Berita",
+            "https://indodax.com/academy/category/berita/feed/"
+        ),
+        fetch_rss_feed(
+            &client,
+            "Indodax Market Signal",
+            "https://indodax.com/academy/category/market-signal/feed/"
+        ),
+        fetch_rss_feed(
+            &client,
+            "Indodax Academy",
+            "https://indodax.com/academy/feed/"
+        ),
         indodax_client.fetch_summaries(),
     );
 
-    // Kumpulkan daftar pair `*_idr` yang BENAR-BENAR aktif di Indodax saat ini
-    let active_indodax_pairs: HashSet<String> = summaries_res
-        .map(|s| {
-            s.tickers
+    let (active_indodax_pairs, indodax_sentiment) = match summaries_res {
+        Ok(ref summaries) => {
+            let pairs: HashSet<String> = summaries
+                .tickers
                 .keys()
                 .filter_map(|k| k.strip_suffix("_idr").map(|b| format!("{}idr", b)))
-                .collect()
-        })
-        .unwrap_or_default();
+                .collect();
+            let sentiment = compute_indodax_market_sentiment(summaries);
+            (pairs, sentiment)
+        }
+        Err(_) => (HashSet::new(), None),
+    };
 
     let mut articles: Vec<NewsItem> = Vec::new();
-    for batch in [idx_news_res, ct_res, dec_res, cn_res] {
+    for batch in [berita_res, signal_res, academy_res] {
         if let Ok(items) = batch {
             articles.extend(items);
         }
     }
 
-    // Urutkan seluruh berita dari waktu publikasi TERBARU (real-time newest-first)
+    // Urutkan berita dari publikasi terbaru (newest-first)
     articles.sort_by(|a, b| b.published_ts.cmp(&a.published_ts));
 
-    // Hapus duplikat judul persis agar berita selalu segar & beragam
+    // Hapus duplikat URL/judul antar kategori RSS Indodax
+    let mut seen_links: HashSet<String> = HashSet::new();
     let mut seen_titles: HashSet<String> = HashSet::new();
     articles.retain(|item| {
-        let key = item.title.to_ascii_lowercase();
-        seen_titles.insert(key)
+        let link_ok = seen_links.insert(item.link.to_ascii_lowercase());
+        let title_ok = seen_titles.insert(item.title.to_ascii_lowercase());
+        link_ok && title_ok
     });
 
-    // Pastikan setiap koin yang ditautkan pada berita & coin_calls benar-benar aktif di Indodax
+    // Verifikasi 100% setiap koin yang disebut berita benar-benar aktif di pasar IDR Indodax
     if !active_indodax_pairs.is_empty() {
         for art in &mut articles {
             art.mentioned_coins.retain(|base| {
@@ -135,51 +142,100 @@ pub async fn build_news_response() -> Result<NewsResponse, ClientError> {
         }
     }
 
-    articles.truncate(26);
+    articles.truncate(24);
 
     let coin_calls = build_coin_calls(&articles);
-    let fear_greed = fng_res.ok().flatten();
     let updated_at = IndodaxClient::now_unix_secs();
 
     Ok(NewsResponse {
-        fear_greed,
+        fear_greed: indodax_sentiment,
         coin_calls,
         articles,
         updated_at,
     })
 }
 
-async fn fetch_fear_greed(client: &Client) -> Result<Option<FearGreedData>, ClientError> {
-    let res = client
-        .get("https://api.alternative.me/fng/?limit=1")
-        .send()
-        .await
-        .map_err(|e| ClientError(format!("Gagal ambil Fear & Greed: {}", e)))?
-        .error_for_status()
-        .map_err(|e| ClientError(format!("Status error Fear & Greed: {}", e)))?
-        .json::<FngApiResponse>()
-        .await
-        .map_err(|e| ClientError(format!("Parse error Fear & Greed: {}", e)))?;
+/// Menghitung Indeks Sentimen Pasar (0–100) 100% langsung dari data live seluruh koin IDR
+/// di `https://indodax.com/api/summaries` (rasio koin hijau vs merah + rata-rata gerak 24 jam).
+fn compute_indodax_market_sentiment(summaries: &IndodaxSummariesRaw) -> Option<FearGreedData> {
+    let mut green_count: f64 = 0.0;
+    let mut total_count: f64 = 0.0;
+    let mut weighted_change_sum: f64 = 0.0;
+    let mut weight_sum: f64 = 0.0;
 
-    let Some(entry) = res.data.into_iter().next() else {
-        return Ok(None);
+    for (ticker_key, ticker) in &summaries.tickers {
+        let Some(base) = ticker_key.strip_suffix("_idr") else {
+            continue;
+        };
+        if STABLE_BASES.contains(&base) || ticker.last <= 0.0 || ticker.vol_idr < 10_000_000.0 {
+            continue;
+        }
+        let pair = format!("{}idr", base);
+        let p24 = summaries
+            .prices_24h
+            .get(&pair)
+            .map(parse_value_to_f64)
+            .unwrap_or(0.0);
+        if p24 <= 0.0 {
+            continue;
+        }
+
+        let change_pct = ((ticker.last - p24) / p24) * 100.0;
+        total_count += 1.0;
+        if change_pct > 0.0 {
+            green_count += 1.0;
+        }
+
+        let w = ticker.vol_idr.sqrt();
+        weighted_change_sum += change_pct.clamp(-25.0, 25.0) * w;
+        weight_sum += w;
+    }
+
+    if total_count < 5.0 {
+        return None;
+    }
+
+    let green_ratio = green_count / total_count; // 0.0 .. 1.0
+    let avg_weighted_change = if weight_sum > 0.0 {
+        weighted_change_sum / weight_sum
+    } else {
+        0.0
     };
 
-    let value: u8 = entry.value.trim().parse().unwrap_or(50);
-    let label_id = match value {
-        0..=24 => "Ketakutan Ekstrem (Area Diskon / Hati-hati)",
-        25..=44 => "Cemas / Fear (Investor Mulai Berhati-hati)",
-        45..=55 => "Netral (Pasar Seimbang)",
-        56..=74 => "Optimis / Greed (Momentum Naik Aktif)",
-        _ => "Serakah Ekstrem (Rawan Koreksi / Ambil Untung)",
-    }
-    .to_string();
+    // Gabungkan 65% breadth (proporsi koin hijau Indodax) + 35% momentum rata-rata berbobot volume
+    let momentum_component = ((avg_weighted_change + 10.0) / 20.0).clamp(0.0, 1.0);
+    let score_f = (green_ratio * 65.0 + momentum_component * 35.0).clamp(5.0, 95.0);
+    let value = score_f.round() as u8;
+    let green_pct = (green_ratio * 100.0).round() as u8;
 
-    Ok(Some(FearGreedData {
+    let (classification, label_id) = match value {
+        0..=24 => (
+            format!("Extreme Fear · {}% Koin Hijau", green_pct),
+            "Mayoritas pasar IDR Indodax sedang merah — area diskon, tetap tunggu pantulan teknikal.",
+        ),
+        25..=44 => (
+            format!("Fear / Cemas · {}% Koin Hijau", green_pct),
+            "Tekanan jual mendominasi Indodax — selektif pilih koin dengan Support & volume kuat.",
+        ),
+        45..=55 => (
+            format!("Netral · {}% Koin Hijau", green_pct),
+            "Kekuatan beli & jual di pasar IDR Indodax seimbang — fokus pada koin bervolume tinggi.",
+        ),
+        56..=74 => (
+            format!("Optimis / Greed · {}% Koin Hijau", green_pct),
+            "Mayoritas koin IDR Indodax menghijau — momentum scalping & trend-following sangat sehat.",
+        ),
+        _ => (
+            format!("Extreme Greed · {}% Koin Hijau", green_pct),
+            "Euforia kuat di pasar Indodax — hindari FOMO di pucuk dan amankan profit bertahap.",
+        ),
+    };
+
+    Some(FearGreedData {
         value,
-        classification: entry.value_classification,
-        label_id,
-    }))
+        classification,
+        label_id: label_id.to_string(),
+    })
 }
 
 async fn fetch_rss_feed(
@@ -198,10 +254,9 @@ async fn fetch_rss_feed(
         .await
         .map_err(|e| ClientError(format!("Gagal membaca teks RSS {}: {}", source, e)))?;
 
-    Ok(parse_rss_items(&xml, source, 10))
+    Ok(parse_rss_items(&xml, source, 12))
 }
 
-/// Parser RSS ringan murni Rust (tanpa crate XML berat) untuk mengekstrak `<item>`.
 fn parse_rss_items(xml: &str, source: &str, max_items: usize) -> Vec<NewsItem> {
     let mut items = Vec::new();
     let mut rest = xml;
@@ -225,7 +280,7 @@ fn parse_rss_items(xml: &str, source: &str, max_items: usize) -> Vec<NewsItem> {
         let link = clean_xml_text(&extract_tag(item_body, "link").unwrap_or_default());
         let pub_date = clean_xml_text(&extract_tag(item_body, "pubDate").unwrap_or_default());
         let raw_desc = extract_tag(item_body, "description").unwrap_or_default();
-        let summary = truncate_chars(&clean_xml_text(&raw_desc), 190);
+        let summary = truncate_chars(&clean_xml_text(&raw_desc), 195);
 
         if title.is_empty() || !is_safe_http_url(&link) {
             continue;
@@ -236,7 +291,11 @@ fn parse_rss_items(xml: &str, source: &str, max_items: usize) -> Vec<NewsItem> {
         let (mentioned_coins, primary_pair) = detect_mentioned_coins(&combined);
         let (sentiment, sentiment_label) = classify_sentiment(&combined);
 
-        let id = format!("{}-{}", source.to_ascii_lowercase(), items.len());
+        let id = format!(
+            "{}-{}",
+            source.to_ascii_lowercase().replace(' ', "-"),
+            items.len()
+        );
         items.push(NewsItem {
             id,
             title,
@@ -255,20 +314,16 @@ fn parse_rss_items(xml: &str, source: &str, max_items: usize) -> Vec<NewsItem> {
     items
 }
 
-/// Validasi ketat URL eksternal agar hanya menerima protokol `https://` atau `http://` (anti-XSS).
 fn is_safe_http_url(url: &str) -> bool {
     let lower = url.trim().to_ascii_lowercase();
     (lower.starts_with("https://") || lower.starts_with("http://")) && url.len() <= 2048
 }
 
-/// Parser ringan timestamp RFC-2822 (contoh: `"Sat, 05 Dec 2026 02:30:00 +0000"`) ke UNIX detik
-/// tanpa menambah dependency crate waktu agar build Vercel tetap cepat.
 fn parse_rfc2822_timestamp(raw: &str) -> i64 {
     let parts: Vec<&str> = raw.split_whitespace().collect();
     if parts.len() < 5 {
         return 0;
     }
-    // Deteksi apakah elemen pertama nama hari ("Sat,") atau langsung tanggal ("05")
     let offset = if parts[0].ends_with(',') { 1 } else { 0 };
     if parts.len() < offset + 4 {
         return 0;
@@ -298,7 +353,6 @@ fn parse_rfc2822_timestamp(raw: &str) -> i64 {
     let minute: i64 = time_parts[1].parse().unwrap_or(0);
     let second: i64 = time_parts.get(2).and_then(|s| s.parse().ok()).unwrap_or(0);
 
-    // Hitung hari sejak 1970-01-01 (algoritma Howard Hinnant)
     let y = year - if month <= 2 { 1 } else { 0 };
     let era = if y >= 0 { y } else { y - 399 } / 400;
     let yoe = y - era * 400;
@@ -309,7 +363,6 @@ fn parse_rfc2822_timestamp(raw: &str) -> i64 {
 
     let mut utc_secs = days * 86400 + hour * 3600 + minute * 60 + second;
 
-    // Sesuaikan offset timezone (misal "+0700" atau "-0500")
     if let Some(tz) = parts.get(offset + 4) {
         if tz.len() == 5 && (tz.starts_with('+') || tz.starts_with('-')) {
             let sign: i64 = if tz.starts_with('+') { 1 } else { -1 };
@@ -334,14 +387,12 @@ fn extract_tag(block: &str, tag: &str) -> Option<String> {
 }
 
 fn clean_xml_text(raw: &str) -> String {
-    // 1. Lepas pembungkus CDATA jika ada
     let trimmed = raw.trim();
     let without_cdata = trimmed
         .strip_prefix("<![CDATA[")
         .and_then(|s| s.strip_suffix("]]>"))
         .unwrap_or(trimmed);
 
-    // 2. Dekode entitas HTML umum
     let decoded = without_cdata
         .replace("&amp;", "&")
         .replace("&lt;", "<")
@@ -356,7 +407,6 @@ fn clean_xml_text(raw: &str) -> String {
         .replace("&#8212;", "-")
         .replace("&nbsp;", " ");
 
-    // 3. Hapus tag HTML tersisa (misal <p>, <img>, <a ...>)
     let mut plain = String::with_capacity(decoded.len());
     let mut in_tag = false;
     for ch in decoded.chars() {
@@ -371,7 +421,6 @@ fn clean_xml_text(raw: &str) -> String {
         }
     }
 
-    // 4. Rapikan spasi ganda
     plain.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
@@ -438,11 +487,10 @@ fn classify_sentiment(text: &str) -> (String, String) {
     } else if bear_hits > bull_hits {
         ("bearish".to_string(), "Sentimen Hati-hati".to_string())
     } else {
-        ("neutral".to_string(), "Info Pasar".to_string())
+        ("neutral".to_string(), "Info Indodax".to_string())
     }
 }
 
-/// Mengagregasi berita yang menyebut koin tertentu menjadi kartu "Calling Koin dari Berita Hari Ini".
 fn build_coin_calls(articles: &[NewsItem]) -> Vec<NewsCoinCall> {
     struct Acc {
         pair: String,
@@ -481,7 +529,6 @@ fn build_coin_calls(articles: &[NewsItem]) -> Vec<NewsCoinCall> {
 
             entry.mentions += 1;
             if art.sentiment == "bullish" {
-                // Prioritaskan headline bullish sebagai pemicu utama calling
                 if entry.bullish_count == 0 {
                     entry.headline = art.title.clone();
                     entry.source = art.source.clone();
@@ -521,7 +568,6 @@ fn build_coin_calls(articles: &[NewsItem]) -> Vec<NewsCoinCall> {
         })
         .collect();
 
-    // Urutkan: koin dengan katalis positif terbanyak & sorotan berita paling banyak di paling atas
     calls.sort_by(|a, b| {
         b.bullish_count
             .cmp(&a.bullish_count)

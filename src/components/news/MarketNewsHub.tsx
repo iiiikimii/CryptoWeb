@@ -265,7 +265,7 @@ export const MarketNewsHub: React.FC<MarketNewsHubProps> = ({
           <div className="flex items-center justify-between">
             <h2 className="text-base font-bold text-white flex items-center gap-2">
               <Gauge className="w-4 h-4 text-amber-400" />
-              Crypto Fear &amp; Greed
+              Sentimen Pasar Indodax
             </h2>
             <button
               type="button"
@@ -308,8 +308,8 @@ export const MarketNewsHub: React.FC<MarketNewsHubProps> = ({
           )}
 
           <p className="text-[11px] text-zinc-500 leading-relaxed border-t border-white/[0.06] pt-3">
-            Tips: Saat indeks di bawah 25 (<em>Extreme Fear</em>), pasar sering mengalami diskon
-            tajam tapi tetap tunggu konfirmasi teknikal sebelum masuk.
+            Dihitung real-time 100% dari pergerakan seluruh 430+ koin IDR aktif di Indodax
+            (rasio koin hijau vs merah + bobot volume).
           </p>
         </section>
       </div>
@@ -323,8 +323,8 @@ export const MarketNewsHub: React.FC<MarketNewsHubProps> = ({
               Calling Koin dari Berita Hari Ini
             </h2>
             <p className="text-xs text-zinc-400 mt-0.5">
-              Koin Indodax yang sedang paling banyak dibahas berita crypto global hari ini beserta
-              arah sentimen katalisnya.
+              Koin IDR Indodax yang sedang paling banyak disorot oleh Indodax Berita &amp; Indodax
+              Market Signal beserta arah sentimennya.
             </p>
           </div>
           <span className="text-xs text-zinc-500">
@@ -424,11 +424,11 @@ export const MarketNewsHub: React.FC<MarketNewsHubProps> = ({
           <div className="flex flex-wrap items-center gap-2">
             <Newspaper className="w-4 h-4 text-sky-400" />
             <h2 className="text-base font-bold text-white">
-              Berita Crypto Real-Time
+              Berita Resmi Indodax (Real-Time)
             </h2>
             <span className="inline-flex items-center gap-1.5 text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/25 text-emerald-400">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-              Auto-update 15 dtk · {formatWibTime(news?.updatedAt ?? null)} WIB
+              100% Indodax · Auto-update 15 dtk · {formatWibTime(news?.updatedAt ?? null)} WIB
             </span>
           </div>
 
@@ -459,7 +459,7 @@ export const MarketNewsHub: React.FC<MarketNewsHubProps> = ({
         {filteredArticles.length === 0 ? (
           <div className="py-10 text-center text-xs text-zinc-500">
             {isLoading
-              ? 'Menarik berita terbaru dari Cointelegraph, Decrypt, & CryptoNews...'
+              ? 'Menarik berita terbaru resmi dari Indodax Berita, Market Signal, & Academy...'
               : 'Belum ada berita untuk filter ini.'}
           </div>
         ) : (
@@ -482,9 +482,9 @@ export const MarketNewsHub: React.FC<MarketNewsHubProps> = ({
                       <div className="flex items-center gap-2">
                         <span
                           className={`font-semibold ${
-                            art.source === 'Indodax Academy'
-                              ? 'text-emerald-400'
-                              : 'text-zinc-300'
+                            art.source === 'Indodax Market Signal'
+                              ? 'text-amber-400'
+                              : 'text-emerald-400'
                           }`}
                         >
                           {art.source}

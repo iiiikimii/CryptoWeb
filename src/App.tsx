@@ -408,8 +408,8 @@ export const App: React.FC = () => {
             className="w-5 h-5 rounded-md object-cover opacity-80"
           />
           <span>
-            IndodaxPulse · Data pasar live Indodax &amp; berita global via Rust Serverless Engine ·
-            Alat bantu analisis teknikal, bukan saran finansial mutlak.
+            IndodaxPulse · 100% Data Pasar, Harga, Grafik &amp; Berita Resmi Real-Time dari
+            Indodax · Alat bantu analisis teknikal, bukan saran finansial mutlak.
           </span>
         </div>
       </footer>

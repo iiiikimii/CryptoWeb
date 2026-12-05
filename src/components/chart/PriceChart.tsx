@@ -71,6 +71,8 @@ export const PriceChart: React.FC<PriceChartProps> = ({
         textColor: '#71717A',
         fontFamily: 'JetBrains Mono, ui-monospace, monospace',
         fontSize: 11,
+        // Sembunyikan watermark logo TradingView agar jelas bahwa 100% data bersumber dari Indodax
+        attributionLogo: false,
       },
       grid: {
         vertLines: { color: '#1A202D', style: LineStyle.Solid },
