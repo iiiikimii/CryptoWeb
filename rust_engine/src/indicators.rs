@@ -17,7 +17,22 @@ use crate::models::{
 
 #[inline]
 fn round2(v: f64) -> f64 {
+    if !v.is_finite() {
+        return 0.0;
+    }
     (v * 100.0).round() / 100.0
+}
+
+/// Clamp `f64` anti-panic: kebal terhadap `NaN`, `Infinity`, maupun kondisi `min > max`
+/// (mencegah crash HTTP 500 pada koin dengan spread lebar di Indodax).
+#[inline]
+fn safe_clamp(val: f64, min_v: f64, max_v: f64) -> f64 {
+    let lo = if min_v.is_finite() { min_v } else { 0.0 };
+    let hi = if max_v.is_finite() { max_v.max(lo) } else { lo };
+    if !val.is_finite() {
+        return lo;
+    }
+    val.max(lo).min(hi)
 }
 
 fn format_idr_inline(price: f64) -> String {
@@ -691,7 +706,7 @@ pub fn build_deep_analysis(
         explanation: format!("{} ({} trx/mnt).", volume.status, activity.trades_last_1m),
     });
 
-    let confluence_score = score.clamp(5.0, 96.0).round() as u8;
+    let confluence_score = safe_clamp(score, 5.0, 96.0).round() as u8;
     let confluence_label = match confluence_score {
         76..=100 => "Sangat Kuat (Strong Buy)",
         60..=75 => "Cenderung Bullish",
@@ -702,9 +717,9 @@ pub fn build_deep_analysis(
     .to_string();
 
     // Hitung Zona Entry Bertahap (Scaling-In 40% + 60%) & TP1 / TP2 / SL berbasis ATR + Support/Resistance
-    let sl_pct = (atr_pct * 2.4).clamp(1.1, 2.5);
-    let tp1_pct = (sl_pct * 1.45).clamp(1.6, 3.2);
-    let tp2_pct = (sl_pct * 2.5).clamp(2.8, 5.5);
+    let sl_pct = safe_clamp(atr_pct * 2.4, 1.1, 2.5);
+    let tp1_pct = safe_clamp(sl_pct * 1.45, 1.6, 3.2);
+    let tp2_pct = safe_clamp(sl_pct * 2.5, 2.8, 5.5);
 
     // Entry 2 (Pullback Limit): pilih titik teraman antara Lower Bollinger, Tembok Beli, atau -0.7%
     let mut conservative_entry = last_price * 0.992;
@@ -981,7 +996,7 @@ pub fn build_trade_advisor(
     };
 
     let swing_span = (swing_high - swing_low).max(1e-12);
-    let pos_in_swing = ((last_price - swing_low) / swing_span).clamp(0.0, 1.0);
+    let pos_in_swing = safe_clamp((last_price - swing_low) / swing_span, 0.0, 1.0);
 
     // 3. Evaluasi struktur chart aktif (EMA 9/21/50 + RSI + Arah RSI + Pola Candle + MACD)
     let ema9_now = calculate_ema(candles, 9).last().map(|p| p.value);
@@ -1060,7 +1075,7 @@ pub fn build_trade_advisor(
         } else {
             // Harga di tengah/atas rentang -> antre di Support swing bawah atau EMA 21
             let mid_support = swing_low + swing_span * 0.28;
-            ideal_entry_price = mid_support.clamp(last_price * 0.985, last_price * 0.995);
+            ideal_entry_price = safe_clamp(mid_support, last_price * 0.985, last_price * 0.995);
         }
     }
     let entry_discount_pct = if last_price > 0.0 {
@@ -1070,33 +1085,37 @@ pub fn build_trade_advisor(
     };
 
     // 6. Hitung Target TP 1, TP 2, dan SL yang REALISTIS terhadap Swing High/Low & ATR chart aktif
-    let base_sl_pct = (deep.atr_pct * 2.1).clamp(sl_min, sl_max);
+    let base_sl_pct = safe_clamp(deep.atr_pct * 2.1, sl_min, sl_max);
     let swing_sl_dist = if ideal_entry_price > 0.0 && swing_low < ideal_entry_price {
         (((ideal_entry_price - swing_low) / ideal_entry_price) * 100.0) + 0.15
     } else {
         base_sl_pct
     };
-    let realistic_sl_pct = round2(swing_sl_dist.clamp(sl_min, sl_max));
+    let realistic_sl_pct = round2(safe_clamp(swing_sl_dist, sl_min, sl_max));
 
     // Pastikan TP1 selalu realistis bisa tersentuh (mempertimbangkan Swing High & Sell Wall)
-    // sekaligus tetap menutup biaya fee Indodax!
-    let min_profitable_tp1 = (total_cost_pct + 0.45).max(tp1_min);
+    // sekaligus tetap menutup biaya fee + spread Indodax tanpa pernah panic saat spread > 0,94%!
+    let capped_spread_for_tp = safe_clamp(live_spread_pct, 0.0, 6.0);
+    let min_profitable_tp1 = (capped_spread_for_tp + INDODAX_TAKER_FEE_PCT + 0.45).max(tp1_min);
+    let effective_tp1_max = tp1_max.max(min_profitable_tp1 + 0.5);
     let swing_tp_dist = if ideal_entry_price > 0.0 && swing_high > ideal_entry_price {
         ((swing_high - ideal_entry_price) / ideal_entry_price) * 100.0 * 0.88
     } else {
         min_profitable_tp1 + 0.4
     };
 
-    let mut tp1_pct = swing_tp_dist.clamp(min_profitable_tp1, tp1_max);
+    let mut tp1_pct = safe_clamp(swing_tp_dist, min_profitable_tp1, effective_tp1_max);
     if let Some(ref sell_wall) = orderbook.strongest_sell_wall {
         let wall_dist = ((sell_wall.price - ideal_entry_price) / ideal_entry_price.max(1e-9)) * 100.0;
-        if wall_dist >= min_profitable_tp1 && wall_dist <= tp1_max {
+        if wall_dist >= min_profitable_tp1 && wall_dist <= effective_tp1_max {
             tp1_pct = (wall_dist - 0.1).max(min_profitable_tp1);
         }
     }
     let realistic_tp1_pct = round2(tp1_pct);
     let realistic_tp1_net_pct = round2(realistic_tp1_pct - INDODAX_TAKER_FEE_PCT);
-    let realistic_tp2_pct = round2((realistic_tp1_pct * 1.65).clamp(realistic_tp1_pct + 0.6, tp1_max * 1.65));
+    let tp2_min = realistic_tp1_pct + 0.6;
+    let tp2_max = (effective_tp1_max * 1.65).max(tp2_min + 0.4);
+    let realistic_tp2_pct = round2(safe_clamp(realistic_tp1_pct * 1.65, tp2_min, tp2_max));
 
     let realistic_tp1_price = ideal_entry_price * (1.0 + realistic_tp1_pct / 100.0);
     let realistic_tp2_price = ideal_entry_price * (1.0 + realistic_tp2_pct / 100.0);

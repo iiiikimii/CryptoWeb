@@ -104,10 +104,24 @@ fn compute_change_pct(last_price: f64, ref_price: f64) -> f64 {
     }
 }
 
-/// Membulatkan nilai ke 2 angka di belakang koma.
+/// Membulatkan nilai ke 2 angka di belakang koma (aman dari NaN/Infinity).
 #[inline]
 fn round2(v: f64) -> f64 {
+    if !v.is_finite() {
+        return 0.0;
+    }
     (v * 100.0).round() / 100.0
+}
+
+/// Clamp `f64` anti-panic terhadap `NaN` atau `min > max`.
+#[inline]
+fn safe_clamp(val: f64, min_v: f64, max_v: f64) -> f64 {
+    let lo = if min_v.is_finite() { min_v } else { 0.0 };
+    let hi = if max_v.is_finite() { max_v.max(lo) } else { lo };
+    if !val.is_finite() {
+        return lo;
+    }
+    val.max(lo).min(hi)
 }
 
 /// Membentuk seri mini-grafik (sparkline) 7 titik secara deterministik dari data harga riil Indodax
@@ -176,8 +190,8 @@ fn build_active_trade_plan(
     };
 
     // Baseline SL & TP berbasis volatilitas (selalu menutup fee Indodax 0,51%)
-    let mut sl_pct = (avg_candle_range_pct * 2.2).clamp(1.0, 2.2);
-    let mut tp_pct = (sl_pct * 1.75).clamp(1.6, 4.0);
+    let mut sl_pct = safe_clamp(avg_candle_range_pct * 2.2, 1.0, 2.2);
+    let mut tp_pct = safe_clamp(sl_pct * 1.75, 1.6, 4.0);
     let mut anchored_tp = false;
     let mut anchored_sl = false;
 
@@ -201,7 +215,7 @@ fn build_active_trade_plan(
 
     // Pastikan Risk/Reward tetap sehat minimal 1 : 1.35
     if tp_pct < sl_pct * 1.35 {
-        tp_pct = (sl_pct * 1.5).clamp(1.6, 4.5);
+        tp_pct = safe_clamp(sl_pct * 1.5, 1.6, 4.5);
     }
 
     let take_profit_price = last_price * (1.0 + tp_pct / 100.0);
@@ -482,8 +496,11 @@ fn build_daily_buy_picks(
         }
 
         // Posisi harga dalam rentang 24 jam (0.0 = terendah, 1.0 = tertinggi)
-        let pos_in_range =
-            ((coin.last_price - coin.low_24h) / (coin.high_24h - coin.low_24h)).clamp(0.0, 1.0);
+        let pos_in_range = safe_clamp(
+            (coin.last_price - coin.low_24h) / (coin.high_24h - coin.low_24h),
+            0.0,
+            1.0,
+        );
         // Hindari mengejar koin yang sudah terlalu dekat puncak 24j (> 82%)
         if pos_in_range > 0.82 {
             continue;
@@ -542,13 +559,13 @@ fn build_daily_buy_picks(
             score -= 6.0;
         }
 
-        let final_score = score.clamp(50.0, 97.0).round() as u8;
+        let final_score = safe_clamp(score, 50.0, 97.0).round() as u8;
 
         // Hitung Harga Entry Limit Realistis (-0,25% di bawah live) + TP & SL harian
         let entry_price = coin.last_price * 0.9975;
         let room_to_high_pct = ((coin.high_24h - entry_price) / entry_price) * 100.0;
-        let sl_pct = (range_24h_pct * 0.16).clamp(1.0, 2.0);
-        let raw_tp_pct = (sl_pct * 1.65).clamp(1.6, 3.6);
+        let sl_pct = safe_clamp(range_24h_pct * 0.16, 1.0, 2.0);
+        let raw_tp_pct = safe_clamp(sl_pct * 1.65, 1.6, 3.6);
         let tp_pct = if room_to_high_pct >= 1.5 {
             raw_tp_pct.min(room_to_high_pct * 0.85).max(1.5)
         } else {

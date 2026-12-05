@@ -45,6 +45,7 @@ impl IndodaxClient {
                 Client::builder()
                     .timeout(Duration::from_secs(8))
                     .pool_max_idle_per_host(8)
+                    .pool_idle_timeout(Duration::from_secs(15))
                     .user_agent("Mozilla/5.0 (compatible; IndodaxPulse/1.0)")
                     .build()
                     .unwrap_or_else(|_| Client::new())
