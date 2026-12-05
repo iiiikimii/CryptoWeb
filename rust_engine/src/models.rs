@@ -104,7 +104,7 @@ pub struct IndodaxTradeRaw {
     pub date: i64,
 }
 
-#[derive(Debug, Deserialize, Default)]
+#[derive(Debug, Clone, Deserialize, Default)]
 pub struct IndodaxSummariesRaw {
     #[serde(default)]
     pub tickers: HashMap<String, IndodaxTickerRaw>,
@@ -114,7 +114,7 @@ pub struct IndodaxSummariesRaw {
     pub prices_7d: HashMap<String, Value>,
 }
 
-#[derive(Debug, Deserialize, Default)]
+#[derive(Debug, Clone, Deserialize, Default)]
 pub struct IndodaxTickerRaw {
     #[serde(default, deserialize_with = "deserialize_f64_from_any")]
     pub buy: f64,

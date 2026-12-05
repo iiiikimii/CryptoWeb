@@ -14,10 +14,10 @@ use crate::indicators::{
 };
 use crate::indodax_client::{ClientError, IndodaxClient};
 use crate::models::{
-    parse_value_to_f64, CandlePoint, DailyBuyPick, MarketResponse, OrderbookAnalysis, ScreenerCoin,
-    ScreenerResponse, TradePlan, LIQUID_IDR_COINS,
+    parse_value_to_f64, CandlePoint, DailyBuyPick, IndodaxDepthRaw, IndodaxSummariesRaw,
+    MarketResponse, OrderbookAnalysis, ScreenerCoin, ScreenerResponse, TradePlan, LIQUID_IDR_COINS,
 };
-use crate::news::{compute_indodax_green_pct, get_coin_news_sentiment};
+use crate::news::compute_indodax_green_pct;
 use crate::orderbook::{analyze_orderbook, analyze_trade_activity};
 use std::collections::HashMap;
 
@@ -229,23 +229,33 @@ pub async fn build_market_response(
 
     let client = IndodaxClient::new()?;
 
-    // Tarik data utama + Higher Timeframe 15m + Sentimen Berita Indodax secara paralel
-    let (main_res, candles_15m_res, news_signal) = tokio::join!(
-        async {
-            tokio::try_join!(
-                client.fetch_ohlcv(&pair_upper, &timeframe),
-                client.fetch_depth(&pair_lower),
-                client.fetch_trades(&pair_lower),
-                client.fetch_summaries(),
-            )
-        },
+    // Tarik seluruh data Indodax secara paralel & TAHAN GANGGUAN (fault-tolerant `tokio::join!`).
+    // Tidak memanggil RSS WordPress di jalur panas `/api/market` agar respons tetap sangat cepat
+    // dan tidak menyebabkan timeout / "Menyambungkan ulang..." di frontend.
+    let (ohlcv_res, depth_res, trades_res, summaries_res, candles_15m_res) = tokio::join!(
+        client.fetch_ohlcv(&pair_upper, &timeframe),
+        client.fetch_depth(&pair_lower),
+        client.fetch_trades(&pair_lower),
+        client.fetch_summaries(),
         client.fetch_ohlcv(&pair_upper, "15"),
-        get_coin_news_sentiment(&pair_lower),
     );
 
-    let (mut candles, depth, trades, summaries) = main_res?;
+    // Hanya kembalikan error 502 bila BOTH OHLCV & Summaries gagal bersamaan.
+    if ohlcv_res.is_err() && summaries_res.is_err() {
+        let err_msg = ohlcv_res
+            .err()
+            .map(|e| e.0)
+            .unwrap_or_else(|| "API Indodax sedang tidak merespons".to_string());
+        return Err(ClientError(err_msg));
+    }
+
+    let mut candles = ohlcv_res.unwrap_or_default();
+    let depth = depth_res.unwrap_or_else(|_| IndodaxDepthRaw::default());
+    let trades = trades_res.unwrap_or_default();
+    let summaries = summaries_res.unwrap_or_else(|_| IndodaxSummariesRaw::default());
     let candles_15m = candles_15m_res.unwrap_or_default();
-    let (news_sentiment, news_headline) = news_signal;
+    let news_sentiment = "neutral".to_string();
+    let news_headline: Option<String> = None;
 
     let now_ts = IndodaxClient::now_unix_secs();
     let ticker = summaries.tickers.get(&ticker_key);

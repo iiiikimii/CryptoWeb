@@ -9,7 +9,7 @@ import { useCallback, useEffect, useState } from 'react';
 import type { NewsResponse } from '../types/market';
 
 const NEWS_CACHE_KEY = 'indodax_news_cache_v2';
-const NEWS_POLL_MS = 15_000;
+const NEWS_POLL_MS = 30_000;
 
 function readCachedNews(): NewsResponse | null {
   try {
@@ -55,7 +55,6 @@ export function useMarketNews() {
       try {
         const res = await fetch('/api/news', {
           signal: controller.signal,
-          cache: 'no-store',
         });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = (await res.json()) as NewsResponse;

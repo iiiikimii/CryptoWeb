@@ -31,10 +31,10 @@ interface UseMarketDataResult {
   refetchNow: () => void;
 }
 
-const MARKET_POLL_INTERVAL_MS = 1500;
-const RETRY_POLL_INTERVAL_MS = 2200;
-const SCREENER_POLL_INTERVAL_MS = 3000;
-const FETCH_TIMEOUT_MS = 8500;
+const MARKET_POLL_INTERVAL_MS = 2500;
+const RETRY_POLL_INTERVAL_MS = 3500;
+const SCREENER_POLL_INTERVAL_MS = 5000;
+const FETCH_TIMEOUT_MS = 12000;
 
 const MARKET_CACHE_PREFIX = 'indodax_last_market_';
 const SCREENER_CACHE_KEY = 'indodax_last_screener_v2';
@@ -118,6 +118,7 @@ export function useMarketData(
     let isCancelled = false;
     let timerId: number | undefined;
     let controller = new AbortController();
+    let consecutiveFailures = 0;
 
     const cachedForKey =
       memoryCacheRef.current.get(requestKey) ?? readCachedMarket(requestKey);
@@ -129,7 +130,9 @@ export function useMarketData(
       setIsLoadingMarket(latestMarketRef.current === null);
     }
 
-    setConnectionState(latestMarketRef.current ? 'reconnecting' : 'connecting');
+    if (latestMarketRef.current === null) {
+      setConnectionState('connecting');
+    }
 
     const scheduleNext = (delay: number) => {
       if (timerId !== undefined) window.clearTimeout(timerId);
@@ -139,7 +142,6 @@ export function useMarketData(
     };
 
     const fetchMarket = async () => {
-      // Hemat baterai HP saat tab di-background
       if (document.hidden) {
         scheduleNext(MARKET_POLL_INTERVAL_MS);
         return;
@@ -153,7 +155,7 @@ export function useMarketData(
       try {
         const res = await fetch(
           `/api/market?pair=${encodeURIComponent(pair)}&tf=${encodeURIComponent(timeframe)}`,
-          { signal: controller.signal, cache: 'no-store' }
+          { signal: controller.signal }
         );
 
         if (!res.ok) {
@@ -170,6 +172,7 @@ export function useMarketData(
         const data = (await res.json()) as MarketResponse;
 
         if (!isCancelled && activeKeyRef.current === requestKey) {
+          consecutiveFailures = 0;
           memoryCacheRef.current.set(requestKey, data);
           writeCachedMarket(requestKey, data);
           latestMarketRef.current = data;
@@ -184,15 +187,19 @@ export function useMarketData(
           return;
         }
 
+        consecutiveFailures += 1;
         const isAbortTimeout = err instanceof DOMException && err.name === 'AbortError';
         const msg = isAbortTimeout
-          ? 'Respon API Indodax sedang lambat'
+          ? 'Respon Indodax sedang lambat'
           : err instanceof Error
             ? err.message
             : 'Koneksi ke server terganggu';
 
-        setConnectionState(latestMarketRef.current !== null ? 'reconnecting' : 'error');
-        setErrorMessage(msg);
+        // Toleransi 1x kedipan singkat agar tidak langsung berkedip "Menyambungkan ulang..."
+        if (consecutiveFailures >= 2 || latestMarketRef.current === null) {
+          setConnectionState(latestMarketRef.current !== null ? 'reconnecting' : 'error');
+          setErrorMessage(msg);
+        }
         setIsLoadingMarket(false);
         nextDelay = RETRY_POLL_INTERVAL_MS;
       } finally {
@@ -247,7 +254,6 @@ export function useMarketData(
       try {
         const res = await fetch('/api/screener', {
           signal: controller.signal,
-          cache: 'no-store',
         });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = (await res.json()) as ScreenerResponse;

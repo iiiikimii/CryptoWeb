@@ -39,11 +39,24 @@
       ]
     },
     {
-      "source": "/api/(.*)",
+      "source": "/api/market",
       "headers": [
         {
           "key": "Cache-Control",
-          "value": "s-maxage=1, stale-while-revalidate=1"
+          "value": "s-maxage=2, stale-while-revalidate=6"
+        },
+        {
+          "key": "X-Content-Type-Options",
+          "value": "nosniff"
+        }
+      ]
+    },
+    {
+      "source": "/api/screener",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "s-maxage=4, stale-while-revalidate=10"
         },
         {
           "key": "X-Content-Type-Options",
@@ -56,7 +69,7 @@
       "headers": [
         {
           "key": "Cache-Control",
-          "value": "s-maxage=15, stale-while-revalidate=30"
+          "value": "s-maxage=30, stale-while-revalidate=60"
         },
         {
           "key": "X-Content-Type-Options",

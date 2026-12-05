@@ -25,8 +25,8 @@ async fn handler(req: Request) -> Result<Response<ResponseBody>, Error> {
             let response = Response::builder()
                 .status(200)
                 .header("Content-Type", "application/json; charset=utf-8")
-                // Cache CDN Vercel 1 detik + SWR 1 detik -> aman untuk polling 2 detik & hemat kuota Indodax
-                .header("Cache-Control", "s-maxage=1, stale-while-revalidate=1")
+                // Cache CDN Vercel 2 detik + SWR 6 detik -> respon instan & kebal rate-limit Indodax
+                .header("Cache-Control", "s-maxage=2, stale-while-revalidate=6")
                 .header("Access-Control-Allow-Origin", "*")
                 .body(ResponseBody::from(body))?;
             Ok(response)

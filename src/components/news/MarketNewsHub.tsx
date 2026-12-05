@@ -428,7 +428,7 @@ export const MarketNewsHub: React.FC<MarketNewsHubProps> = ({
             </h2>
             <span className="inline-flex items-center gap-1.5 text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/25 text-emerald-400">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-              100% Indodax · Auto-update 15 dtk · {formatWibTime(news?.updatedAt ?? null)} WIB
+              100% Indodax · Auto-update 30 dtk · {formatWibTime(news?.updatedAt ?? null)} WIB
             </span>
           </div>
 

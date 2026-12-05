@@ -88,6 +88,27 @@ export const App: React.FC = () => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const activeCoinNewsCall = useMemo(() => {
+    return news?.coinCalls?.find((c) => c.pair === selectedPair) ?? null;
+  }, [news, selectedPair]);
+
+  const enrichedAdvisor = useMemo(() => {
+    if (!market?.advisor) return market?.advisor;
+    if (!activeCoinNewsCall) return market.advisor;
+    const sentiment: 'bullish' | 'bearish' | 'neutral' =
+      activeCoinNewsCall.callType === 'POTENSI NAIK'
+        ? 'bullish'
+        : activeCoinNewsCall.callType === 'WASPADA'
+          ? 'bearish'
+          : 'neutral';
+    return {
+      ...market.advisor,
+      newsSentiment: sentiment,
+      newsHeadline: activeCoinNewsCall.headline,
+      newsNote: `${activeCoinNewsCall.source}: "${activeCoinNewsCall.headline}"`,
+    };
+  }, [market?.advisor, activeCoinNewsCall]);
+
   const newsCallsCount = news?.coinCalls?.length ?? 0;
 
   return (
@@ -273,7 +294,7 @@ export const App: React.FC = () => {
             />
 
             <TradeAdvisorCard
-              advisor={market?.advisor}
+              advisor={enrichedAdvisor}
               pair={selectedPair}
               symbol={market?.symbol ?? activeCoin.symbol}
               livePrice={market?.lastPrice ?? 0}
