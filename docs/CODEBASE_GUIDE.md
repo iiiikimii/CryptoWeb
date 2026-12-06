@@ -50,7 +50,7 @@ flowchart LR
 Proyek memisahkan lapisan **HTTP Transport (`/api`)**, **Domain & Matematika (`/rust_engine`)**, **Aset Publik (`/public`)**, dan **UI Presentation (`/src`)**:
 
 ### A. Konfigurasi & Aset Root
-- [`Cargo.toml`](../Cargo.toml) — Mendefinisikan `[lib] name = "rust_engine"` dan 3 binary serverless (`api/market.rs`, `api/screener.rs`, `api/news.rs`) dengan crate ringan (`reqwest` fitur `rustls-tls`, `tokio` minimal, `serde`, `serde_json`, `vercel_runtime = "2"`).
+- [`Cargo.toml`](../Cargo.toml) — Mendefinisikan `[lib] name = "rust_engine"` dan 4 binary serverless (`api/market.rs`, `api/screener.rs`, `api/news.rs`, `api/forecast.rs`) dengan crate ringan (`reqwest` fitur `rustls-tls`, `tokio` minimal, `serde`, `serde_json`, `vercel_runtime = "2"`).
 - [`vercel.json`](../vercel.json) — Mengatur build Vite (`dist/`), batas durasi fungsi Rust (`maxDuration: 10`), header keamanan produksi (`CSP`, `HSTS`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `Permissions-Policy`), serta aturan CDN `Cache-Control` (`1s` untuk harga/screener, `15s` untuk berita).
 - [`public/images/logo.jpg`](../public/images/logo.jpg) — Logo brand teroptimasi (512×512, ~34 KB) untuk Header, Footer, Favicon, dan ikon *Add to Home Screen* iOS/Android.
 
@@ -58,9 +58,11 @@ Proyek memisahkan lapisan **HTTP Transport (`/api`)**, **Domain & Matematika (`/
 Setiap file di `/api` sangat tipis — hanya mengurai HTTP request, memanggil `rust_engine`, lalu mengembalikan `Response<ResponseBody>`:
 - [`api/market.rs`](../api/market.rs) — `GET /api/market?pair=solidr&tf=1` (Cache CDN `s-maxage=1, stale-while-revalidate=1`).
 - [`api/screener.rs`](../api/screener.rs) — `GET /api/screener` (mengembalikan seluruh 430+ koin IDR + Top 6 Saran Buy Harian).
-- [`api/news.rs`](../api/news.rs) — `GET /api/news` (Cache CDN `s-maxage=15, stale-while-revalidate=30`).
+- [`api/news.rs`](../api/news.rs) — `GET /api/news` (Cache CDN `s-maxage=30, stale-while-revalidate=60`).
+- [`api/forecast.rs`](../api/forecast.rs) — `GET /api/forecast` (Radar Proyeksi Multi-Timeframe 15m/1H/4H & Esok Hari H+1, Cache CDN `s-maxage=60, stale-while-revalidate=120`).
 
 ### C. Library Inti Rust (`/rust_engine/src`)
+- [`rust_engine/src/forecast.rs`](../rust_engine/src/forecast.rs) — Mesin proyeksi multi-timeframe (menit, jam, esok hari H+1) berbasis OHLCV resmi Indodax `15m` & `1H` (240 candle) + agregasi `4H`, deteksi Higher-Low, penyelarasan BTC/IDR, estimasi waktu berbasis ATR riil, dan cache memori 55 detik.
 - [`rust_engine/src/models.rs`](../rust_engine/src/models.rs) — Seluruh struct DTO Indodax (dengan custom deserializer fleksibel angka/string) dan struct JSON respons frontend (`MarketResponse`, `DeepAnalysis`, `ScreenerResponse`, `DailyBuyPick`, `NewsResponse`, `NewsCoinCall`, `FearGreedData`).
 - [`rust_engine/src/indodax_client.rs`](../rust_engine/src/indodax_client.rs) — Fetcher HTTP (`reqwest` + `rustls-tls`, timeout 6 detik) ke 4 endpoint resmi `https://indodax.com`, termasuk pengurutan menaik & deduplikasi timestamp candle.
 - [`rust_engine/src/indicators.rs`](../rust_engine/src/indicators.rs) — Implementasi murni `f64` untuk seluruh 7 indikator teknikal + mesin skor konfluensi 0–100 + generator zona Entry Bertahap (40%/60%), TP1, TP2, SL (ATR), dan Classic Pivot Points (`S2`, `S1`, `P`, `R1`, `R2`).
@@ -71,7 +73,8 @@ Setiap file di `/api` sangat tipis — hanya mengurai HTTP request, memanggil `r
 ### D. Frontend React + TypeScript (`/src`)
 - **Hooks:**
   - [`src/hooks/useMarketData.ts`](../src/hooks/useMarketData.ts) — Polling cepat **1,5 detik** (`/api/market`) & **3 detik** (`/api/screener`), jeda otomatis saat tab di-background + wake instan (`visibilitychange` & `online`), serta fallback cache memori + `sessionStorage` (`reconnecting` tanpa blank screen).
-  - [`src/hooks/useMarketNews.ts`](../src/hooks/useMarketNews.ts) — Polling berita resmi Indodax tiap **15 detik** + cache `sessionStorage`.
+  - [`src/hooks/useMarketNews.ts`](../src/hooks/useMarketNews.ts) — Polling berita resmi Indodax tiap **30 detik** + cache `sessionStorage`.
+  - [`src/hooks/useMarketForecast.ts`](../src/hooks/useMarketForecast.ts) — Polling proyeksi multi-timeframe `/api/forecast` tiap **60 detik** + validasi skema `sessionStorage`.
   - [`src/hooks/useFavorites.ts`](../src/hooks/useFavorites.ts) — Menyimpan daftar Koin Favorit di `localStorage` (`indodax_favorite_coins_v1`).
 - **Komponen UI Reusable & Proteksi:**
   - [`src/components/common/ErrorBoundary.tsx`](../src/components/common/ErrorBoundary.tsx) — Penjaga anti-crash / anti-layar-kosong.
@@ -85,6 +88,7 @@ Setiap file di `/api` sangat tipis — hanya mengurai HTTP request, memanggil `r
   - [`src/components/chart/PriceChart.tsx`](../src/components/chart/PriceChart.tsx) — Candlestick `lightweight-charts` (`attributionLogo: false`, `vertTouchDrag: false` agar bebas scroll-trap di HP) + garis **EMA 9 (Biru)**, **EMA 21 (Oranye)**, dan **EMA 50 (Ungu putus-putus)**.
   - [`src/components/chart/RsiPanel.tsx`](../src/components/chart/RsiPanel.tsx) — Panel RSI(14) dengan grafik garis SVG 60 candle terakhir, batas putus-putus 30 & 70, serta legenda warna garis (**Hijau `< 30`**, **Biru `30–70`**, **Merah `> 70`**).
   - [`src/components/analysis/DeepAnalysisPanel.tsx`](../src/components/analysis/DeepAnalysisPanel.tsx) — Skor Konfluensi (0–100), Entry Bertahap (40%/60%), TP1/TP2/SL, rincian 7 indikator, dan peta Pivot `S2–R2`.
+  - [`src/components/analysis/ForecastRadar.tsx`](../src/components/analysis/ForecastRadar.tsx) — Radar Proyeksi Multi-Timeframe (Menit · Jam · Esok Hari H+1) dengan Barometer BTC/Pasar, filter horizon, matriks 15m/1H/4H, & rencana Limit/TP1/TP2/SL anti-rugi.
   - [`src/components/analysis/DailyBuyPicks.tsx`](../src/components/analysis/DailyBuyPicks.tsx) — Kartu Top 6 Saran Buy Hari Ini dengan grafik mini & TP/SL.
   - [`src/components/analysis/OrderbookTranslator.tsx`](../src/components/analysis/OrderbookTranslator.tsx) — Bar tekanan beli/jual, Tembok Support/Resistance, & kecepatan 1 menit.
   - [`src/components/tools/ScalpingCalculator.tsx`](../src/components/tools/ScalpingCalculator.tsx) & [`PaperTradingSimulator.tsx`](../src/components/tools/PaperTradingSimulator.tsx) — Dock tab Kalkulator BEP/TP/SL & Simulator Paper Trading Rp 400.000 (`localStorage`).

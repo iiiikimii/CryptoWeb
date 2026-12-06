@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { DailyBuyPicks } from './components/analysis/DailyBuyPicks';
 import { DeepAnalysisPanel } from './components/analysis/DeepAnalysisPanel';
+import { ForecastRadar } from './components/analysis/ForecastRadar';
 import { OrderbookTranslator } from './components/analysis/OrderbookTranslator';
 import { SignalSummary } from './components/analysis/SignalSummary';
 import { TradeAdvisorCard } from './components/analysis/TradeAdvisorCard';
@@ -33,6 +34,7 @@ import { PaperTradingSimulator } from './components/tools/PaperTradingSimulator'
 import { ScalpingCalculator } from './components/tools/ScalpingCalculator';
 import { useFavorites } from './hooks/useFavorites';
 import { useMarketData } from './hooks/useMarketData';
+import { useMarketForecast } from './hooks/useMarketForecast';
 import { useMarketNews } from './hooks/useMarketNews';
 import { SUPPORTED_COINS, type TimeframeOption } from './types/market';
 
@@ -68,6 +70,13 @@ export const App: React.FC = () => {
     refetchNews,
   } = useMarketNews();
 
+  const {
+    forecast,
+    isLoading: isLoadingForecast,
+    error: forecastError,
+    refetchForecast,
+  } = useMarketForecast();
+
   const activeCoin = useMemo(() => {
     const fromScreener = screener.find((c) => c.pair === selectedPair);
     if (fromScreener) return fromScreener;
@@ -79,6 +88,13 @@ export const App: React.FC = () => {
 
   const handleSelectCoin = (pair: string) => {
     setSelectedPair(pair);
+    setMainView('studio');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleSelectCoinWithTf = (pair: string, tf: TimeframeOption) => {
+    setSelectedPair(pair);
+    setTimeframe(tf);
     setMainView('studio');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -218,8 +234,8 @@ export const App: React.FC = () => {
               }`}
             >
               <Target className="w-4 h-4" />
-              <span>Saran Buy Hari Ini</span>
-              {dailyPicks.length > 0 && (
+              <span>Proyeksi &amp; Saran Buy</span>
+              {(forecast?.candidates.length ?? dailyPicks.length) > 0 && (
                 <span
                   className={`text-[11px] font-mono px-1.5 py-0.5 rounded-md ${
                     mainView === 'picks'
@@ -227,7 +243,7 @@ export const App: React.FC = () => {
                       : 'bg-emerald-500/15 text-emerald-400'
                   }`}
                 >
-                  {dailyPicks.length}
+                  {forecast?.candidates.length || dailyPicks.length}
                 </span>
               )}
             </button>
@@ -398,14 +414,28 @@ export const App: React.FC = () => {
         )}
 
         {mainView === 'picks' && (
-          <DailyBuyPicks
-            picks={dailyPicks}
-            selectedPair={selectedPair}
-            isFavorite={isFavorite}
-            onSelectPair={handleSelectCoin}
-            onToggleFavorite={toggleFavorite}
-            isLoading={isLoadingScreener}
-          />
+          <div className="space-y-8">
+            <ForecastRadar
+              forecast={forecast}
+              newsCalls={news?.coinCalls ?? []}
+              selectedPair={selectedPair}
+              isFavorite={isFavorite}
+              onSelectCoinWithTf={handleSelectCoinWithTf}
+              onToggleFavorite={toggleFavorite}
+              isLoading={isLoadingForecast}
+              error={forecastError}
+              onRefresh={refetchForecast}
+            />
+
+            <DailyBuyPicks
+              picks={dailyPicks}
+              selectedPair={selectedPair}
+              isFavorite={isFavorite}
+              onSelectPair={handleSelectCoin}
+              onToggleFavorite={toggleFavorite}
+              isLoading={isLoadingScreener}
+            />
+          </div>
         )}
 
         {mainView === 'news' && (
@@ -481,8 +511,8 @@ export const App: React.FC = () => {
             }`}
           >
             <Target className="w-5 h-5" />
-            <span>Saran Buy</span>
-            {dailyPicks.length > 0 && (
+            <span>Proyeksi</span>
+            {(forecast?.candidates.length ?? dailyPicks.length) > 0 && (
               <span className="absolute top-1 right-4 w-2 h-2 rounded-full bg-emerald-400" />
             )}
           </button>

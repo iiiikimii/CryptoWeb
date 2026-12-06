@@ -84,6 +84,19 @@
           "value": "nosniff"
         }
       ]
+    },
+    {
+      "source": "/api/forecast",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "s-maxage=60, stale-while-revalidate=120"
+        },
+        {
+          "key": "X-Content-Type-Options",
+          "value": "nosniff"
+        }
+      ]
     }
   ],
   "rewrites": [

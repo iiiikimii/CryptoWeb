@@ -484,3 +484,81 @@ pub struct NewsResponse {
     pub articles: Vec<NewsItem>,
     pub updated_at: i64,
 }
+
+// ============================================================================
+// 3. DTO PROYEKSI MULTI-TIMEFRAME (MENIT · JAM · ESOK HARI H+1)
+// ============================================================================
+
+/// Ringkasan sinyal satu timeframe (15m / 1H / 4H) dari candlestick resmi Indodax.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TimeframeSignal {
+    pub label: String,   // "15 Menit" | "1 Jam" | "4 Jam (H+1)"
+    pub bias: String,    // "bullish" | "bearish" | "neutral"
+    pub summary: String, // Misal "EMA 9>21 · RSI 44 naik"
+}
+
+/// Barometer kesehatan pasar Indodax (BTC 1H/4H + Breadth IDR) untuk proteksi anti-rugi.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MarketHealthSummary {
+    pub btc_price_idr: f64,
+    pub btc_change_24h: f64,
+    pub btc_trend_1h: String, // "bullish" | "bearish" | "neutral"
+    pub btc_trend_4h: String, // "bullish" | "bearish" | "neutral"
+    pub btc_rsi_1h: f64,
+    pub indodax_green_pct: u8,
+    pub regime_label: String, // "Pasar Kondusif" | "Selektif / Sideways" | "Waspada Tekanan Jual"
+    pub regime_tone: String,  // "bullish" | "neutral" | "bearish"
+    pub capital_advice: String,
+    pub anti_loss_note: String,
+}
+
+/// Satu kandidat koin hasil analisis candlestick 15m + 1H + 4H resmi Indodax.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ForecastCoin {
+    pub pair: String,
+    pub symbol: String,
+    pub base_asset: String,
+    pub name: String,
+    pub horizon_id: String,    // "short" (Menit) | "intraday" (Jam) | "tomorrow" (Esok Hari)
+    pub horizon_badge: String, // "⚡ 30–90 Menit" | "⏱️ 2–8 Jam" | "🌅 Esok Hari (12–24 Jam)"
+    pub eta_label: String,     // Estimasi waktu realistis berbasis ATR riil Indodax
+    pub eta_basis: String,     // Rumus transparan jarak TP ÷ volatilitas riil
+    pub confidence_score: u8,  // 0–100 (Skor konfluensi multi-timeframe)
+    pub verdict_label: String, // "Konfluensi Sangat Kuat" | "Akumulasi Potensial" | "Pantau di Zona Limit"
+    pub setup_type: String,    // Misal "Akumulasi Higher-Low 4H", "Bollinger Squeeze 1H", "Rebound Support 15m"
+    pub last_price: f64,
+    pub change_24h_percent: f64,
+    pub volume_24h_idr: f64,
+    pub spread_pct: f64,
+    pub limit_entry_price: f64,
+    pub entry_discount_pct: f64,
+    pub tp1_price: f64,
+    pub tp1_pct: f64,
+    pub tp1_net_pct: f64,
+    pub tp2_price: f64,
+    pub tp2_pct: f64,
+    pub tp2_net_pct: f64,
+    pub sl_price: f64,
+    pub sl_pct: f64,
+    pub risk_reward: f64,
+    pub invalidation_rule: String,
+    pub tf_signals: Vec<TimeframeSignal>,
+    pub reasons: Vec<String>,
+    pub risk_warning: String,
+    pub recommended_chart_tf: String, // "1" | "3" | "5"
+    pub sparkline: Vec<f64>,
+}
+
+/// Respon penuh `GET /api/forecast` (100% OHLCV & summaries resmi Indodax).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ForecastResponse {
+    pub market_health: MarketHealthSummary,
+    pub candidates: Vec<ForecastCoin>,
+    pub scanned_pairs: usize,
+    pub deep_analyzed_pairs: usize,
+    pub updated_at: i64,
+}

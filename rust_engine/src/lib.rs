@@ -3,6 +3,7 @@
 //! dan menyediakan fungsi orkestrasi tingkat tinggi agar file di folder `/api`
 //! hanya bertugas sebagai lapisan HTTP handler tipis (Clean Architecture).
 
+pub mod forecast;
 pub mod indicators;
 pub mod indodax_client;
 pub mod models;

@@ -138,3 +138,22 @@ Jika saat mencoba trading sendiri hasilnya sering minus, hampir selalu penyebabn
    - Di `1m`, pergerakan kecil sering terlihat seperti breakout padahal hanya gejolak 0,3% yang tidak cukup menutup fee `0,51%`.
    - **Solusi:** Gunakan **timeframe `5m`** untuk eksekusi, cocokkan dengan **Tren 15m** di Filter Anti-Minus, dan latih dulu di **Paper Trading** sampai **Win Rate > 60%** sebelum memakai uang sungguhan!
 
+---
+
+## 7. Radar Koin Potensi Naik (Menit · Jam · Esok Hari H+1)
+
+Di tab **`Proyeksi & Saran Buy`**, kini tersedia fitur **Radar Koin Potensi Naik Multi-Timeframe** yang ditenagai endpoint Rust **`/api/forecast`**:
+
+1. **100% Data Candlestick Resmi Indodax (`15m`, `1 Jam`, `4 Jam`):**
+   - Backend menyaring 430+ koin IDR dari `/api/summaries` (wajib likuid ≥ Rp 750 Juta, spread ≤ 0,70%, bukan stablecoin, dan tidak sedang di pucuk > 86%), lalu menarik candlestick resmi `history_v2` **15 Menit** dan **1 Jam (240 candle = 10 hari penuh)** serta menggabungkannya secara presisi menjadi candlestick **4 Jam (4H)**.
+   - Seluruh kalkulasi hanya menggunakan **candle yang sudah tutup (*closed candles*)** agar sinyal tidak berubah-ubah secara acak.
+2. **Cara Menghitung Estimasi Waktu (Berapa Menit / Jam / Esok Hari):**
+   - Estimasi waktu tidak ditebak secara acak, melainkan dihitung matematis dari **jarak target TP 1 dibagi volatilitas riil ATR Indodax** pada timeframe terkait:
+     - **⚡ Cepat (`30–90 Menit`)**: Berbasis momentum & pantulan `15m` + ATR 15m.
+     - **⏱️ Intraday (`2–8 Jam`)**: Berbasis MACD, Bollinger Squeeze/Diskon `1H` + ATR 1H.
+     - **🌅 Esok Hari (`12–24 Jam / H+1`)**: Berbasis struktur **Higher-Low `4H`** + ruang kenaikan 10 hari + ATR 4H.
+3. **Protokol Anti-Rugi Wajib pada Setiap Kartu Koin:**
+   - Cek dulu **Barometer Kesehatan Pasar Indodax (BTC 1H & 4H + % Koin Hijau)** di bagian atas untuk mengetahui porsi modal aman hari itu.
+   - Selalu antre di **1. Antre Limit Beli** (di bawah harga live), pasang antrean jual di **2. TP 1 (Amankan)** untuk mengunci cuan bersih di atas fee `0,51%`, sisakan sebagian ke **3. TP 2 (Esok Hari)**, dan disiplin keluar jika **Syarat Batal / Cut Loss Wajib** tertembus.
+
+

@@ -290,6 +290,70 @@ export interface NewsResponse {
   updatedAt: number;
 }
 
+export type ForecastHorizonId = 'short' | 'intraday' | 'tomorrow';
+
+export interface TimeframeSignal {
+  label: string;
+  bias: IndicatorBias;
+  summary: string;
+}
+
+export interface MarketHealthSummary {
+  btcPriceIdr: number;
+  btcChange24h: number;
+  btcTrend1h: IndicatorBias;
+  btcTrend4h: IndicatorBias;
+  btcRsi1h: number;
+  indodaxGreenPct: number;
+  regimeLabel: string;
+  regimeTone: IndicatorBias;
+  capitalAdvice: string;
+  antiLossNote: string;
+}
+
+export interface ForecastCoin {
+  pair: string;
+  symbol: string;
+  baseAsset: string;
+  name: string;
+  horizonId: ForecastHorizonId;
+  horizonBadge: string;
+  etaLabel: string;
+  etaBasis: string;
+  confidenceScore: number;
+  verdictLabel: string;
+  setupType: string;
+  lastPrice: number;
+  change24hPercent: number;
+  volume24hIdr: number;
+  spreadPct: number;
+  limitEntryPrice: number;
+  entryDiscountPct: number;
+  tp1Price: number;
+  tp1Pct: number;
+  tp1NetPct: number;
+  tp2Price: number;
+  tp2Pct: number;
+  tp2NetPct: number;
+  slPrice: number;
+  slPct: number;
+  riskReward: number;
+  invalidationRule: string;
+  tfSignals: TimeframeSignal[];
+  reasons: string[];
+  riskWarning: string;
+  recommendedChartTf: TimeframeOption;
+  sparkline: number[];
+}
+
+export interface ForecastResponse {
+  marketHealth: MarketHealthSummary;
+  candidates: ForecastCoin[];
+  scannedPairs: number;
+  deepAnalyzedPairs: number;
+  updatedAt: number;
+}
+
 export interface CoinOption {
   pair: string;
   symbol: string;

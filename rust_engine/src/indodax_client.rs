@@ -70,7 +70,11 @@ impl IndodaxClient {
     ) -> Result<Vec<CandlePoint>, ClientError> {
         let now = Self::now_unix_secs();
         let cache_key = format!("{}:{}", pair_upper, tf);
-        let ttl_secs: i64 = if tf == "15" { 45 } else { 2 };
+        let ttl_secs: i64 = match tf {
+            "60" => 120,
+            "15" => 45,
+            _ => 2,
+        };
 
         // Cek cache memori lebih dulu untuk mengurangi beban rate-limit Indodax
         if let Ok(guard) = OHLCV_CACHE.get_or_init(|| Mutex::new(HashMap::new())).lock() {
@@ -82,7 +86,12 @@ impl IndodaxClient {
         }
 
         let tf_minutes: i64 = tf.parse().unwrap_or(1).max(1);
-        let lookback_secs = tf_minutes * 60 * 300;
+        let candle_count: i64 = match tf {
+            "60" => 240, // 10 hari penuh (cukup untuk 60 candle 4H + EMA 50 1H)
+            "15" => 160, // 40 jam penuh
+            _ => 300,
+        };
+        let lookback_secs = tf_minutes * 60 * candle_count;
         let from = now - lookback_secs;
 
         let url = format!(
