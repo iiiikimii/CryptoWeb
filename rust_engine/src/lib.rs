@@ -465,16 +465,24 @@ pub async fn build_market_response(
     })
 }
 
-/// Menilai & menyusun daftar "Saran Buy Hari Ini" secara real-time dari seluruh pasar IDR Indodax.
-/// Kriteria kuantitatif:
-/// 1. Likuiditas tinggi (Volume 24j >= Rp 500 Juta) & spread Bid-Ask tipis (< 1,2%)
+/// Menilai & menyusun daftar "Saran Buy Hari Ini" secara KETAT (Anti Pisau Jatuh & Anti-FOMO).
+/// Kriteria kuantitatif ketat:
+/// 1. Likuiditas tinggi (Volume 24j >= Rp 1 Miliar) & spread Bid-Ask tipis (<= 0,45%)
 /// 2. Bukan stablecoin/aset emas statis
-/// 3. Volatilitas harian cukup untuk menutup fee Indodax 0,51% (`range_24h >= 2,5%`)
-/// 4. Posisi harga tidak di pucuk tertinggi 24 jam (prioritas area pantulan support / momentum awal)
+/// 3. DILARANG koin yang sedang turun (< -1,5%) atau sudah terbang ekstrem (> +13%)
+/// 4. Posisi harga di zona sehat (30%–78% rentang 24j) — tidak di dasar jatuh & tidak di pucuk
+/// 5. Saat BTC merah (<= -2,5%), HANYA meloloskan koin yang hijau (>= +0,5%) & relatif kuat vs BTC
 fn build_daily_buy_picks(
     coins: &[ScreenerCoin],
     prices_7d: &HashMap<String, serde_json::Value>,
 ) -> Vec<DailyBuyPick> {
+    let btc_change_24h = coins
+        .iter()
+        .find(|c| c.pair == "btcidr")
+        .map(|c| c.change_24h_percent)
+        .unwrap_or(0.0);
+    let btc_is_red = btc_change_24h <= -2.5;
+
     let mut candidates: Vec<DailyBuyPick> = Vec::new();
 
     for coin in coins {
@@ -485,14 +493,26 @@ fn build_daily_buy_picks(
         if coin.last_price <= 0.0
             || coin.high_24h <= coin.low_24h
             || coin.low_24h <= 0.0
-            || coin.volume_24h_idr < 500_000_000.0
-            || coin.spread_pct > 0.85
+            || coin.volume_24h_idr < 1_000_000_000.0
+            || coin.spread_pct > 0.45
+        {
+            continue;
+        }
+
+        // Anti Pisau Jatuh & Anti FOMO Pucuk: tolak koin merah turun atau sudah terbang terlalu tinggi
+        if coin.change_24h_percent < -1.5 || coin.change_24h_percent > 13.0 {
+            continue;
+        }
+
+        // Saat BTC jatuh keras, tolak BTC sendiri & tolak altcoin yang tidak benar-benar hijau kuat
+        let rel_vs_btc = coin.change_24h_percent - btc_change_24h;
+        if btc_is_red && (coin.pair == "btcidr" || coin.change_24h_percent < 0.5 || rel_vs_btc < 3.5)
         {
             continue;
         }
 
         let range_24h_pct = ((coin.high_24h - coin.low_24h) / coin.low_24h) * 100.0;
-        if range_24h_pct < 2.5 {
+        if range_24h_pct < 2.5 || range_24h_pct > 25.0 {
             continue;
         }
 
@@ -502,8 +522,8 @@ fn build_daily_buy_picks(
             0.0,
             1.0,
         );
-        // Hindari mengejar koin yang sudah terlalu dekat puncak 24j (> 82%)
-        if pos_in_range > 0.82 {
+        // Tolak dasar yang masih jebol (< 30%) & tolak pucuk (> 78%)
+        if !(0.30..=0.78).contains(&pos_in_range) {
             continue;
         }
 
@@ -512,63 +532,64 @@ fn build_daily_buy_picks(
             .map(parse_value_to_f64)
             .unwrap_or(0.0);
         let change_7d_pct = compute_change_pct(coin.last_price, price_7d);
+        // Tolak koin yang tren mingguannya sedang pendarahan berat
+        if price_7d > 0.0 && change_7d_pct < -18.0 {
+            continue;
+        }
 
-        // Hitung skor peluang (maks 100)
-        let mut score: f64 = 45.0;
+        // Hitung skor peluang ketat (wajib >= 70 untuk lolos)
+        let mut score: f64 = 42.0;
 
         // 1. Bonus likuiditas volume 24j
         if coin.volume_24h_idr >= 15_000_000_000.0 {
-            score += 20.0;
+            score += 18.0;
         } else if coin.volume_24h_idr >= 5_000_000_000.0 {
-            score += 15.0;
-        } else if coin.volume_24h_idr >= 1_500_000_000.0 {
+            score += 14.0;
+        } else if coin.volume_24h_idr >= 2_000_000_000.0 {
             score += 10.0;
         } else {
-            score += 5.0;
+            score += 6.0;
         }
 
-        // 2. Bonus posisi harga ideal (area pantulan 15% - 55% rentang 24j)
-        if (0.12..=0.45).contains(&pos_in_range) {
-            score += 18.0;
-        } else if (0.45..=0.65).contains(&pos_in_range) {
-            score += 11.0;
+        // 2. Bonus posisi harga sehat (tengah-bawah yang sudah memantul: 35% - 65%)
+        if (0.35..=0.65).contains(&pos_in_range) {
+            score += 14.0;
         } else {
-            score += 4.0;
+            score += 8.0;
         }
 
         // 3. Bonus spread tipis (eksekusi cepat & murah)
         if coin.spread_pct <= 0.15 {
             score += 10.0;
-        } else if coin.spread_pct <= 0.4 {
+        } else if coin.spread_pct <= 0.30 {
             score += 6.0;
         }
 
-        // 4. Bonus volatilitas sehat untuk scalping harian (3% - 14%)
-        if (3.5..=14.0).contains(&range_24h_pct) {
-            score += 7.0;
+        // 4. Bonus kekuatan hijau sehat & lebih kuat dari BTC
+        if (0.5..=8.0).contains(&coin.change_24h_percent) {
+            score += 12.0;
+        } else if coin.change_24h_percent > 8.0 {
+            score += 6.0;
+        }
+        if rel_vs_btc >= 2.5 {
+            score += 8.0;
+        }
+        if change_7d_pct >= 0.0 {
+            score += 5.0;
         }
 
-        // Bonus kekuatan relatif bila koin hijau saat pasar umum sedang lesu
-        if coin.change_24h_percent > 0.5 {
-            score += 9.0;
-        } else if coin.change_24h_percent < -12.0 {
-            score -= 8.0;
+        let final_score = safe_clamp(score, 45.0, 96.0).round() as u8;
+        if final_score < 70 {
+            continue;
         }
 
-        // Penalti ringan bila tren mingguan turun terlalu curam (-25%+)
-        if change_7d_pct < -25.0 {
-            score -= 6.0;
-        }
-
-        let final_score = safe_clamp(score, 50.0, 97.0).round() as u8;
-
-        // Hitung Harga Entry Limit Realistis (-0,25% di bawah live) + TP & SL harian
-        let entry_price = coin.last_price * 0.9975;
+        // Hitung Harga Entry Limit Realistis (-0,35% di bawah live) + TP & SL harian
+        let entry_price = coin.last_price * 0.9965;
         let room_to_high_pct = ((coin.high_24h - entry_price) / entry_price) * 100.0;
         let sl_pct = safe_clamp(range_24h_pct * 0.16, 1.0, 2.0);
-        let raw_tp_pct = safe_clamp(sl_pct * 1.65, 1.6, 3.6);
-        let tp_pct = if room_to_high_pct >= 1.5 {
-            raw_tp_pct.min(room_to_high_pct * 0.85).max(1.5)
+        let raw_tp_pct = safe_clamp(sl_pct * 1.65, 1.7, 3.6);
+        let tp_pct = if room_to_high_pct >= 1.7 {
+            raw_tp_pct.min(room_to_high_pct * 0.85).max(1.7)
         } else {
             raw_tp_pct
         };
@@ -577,18 +598,18 @@ fn build_daily_buy_picks(
         let stop_loss_price = entry_price * (1.0 - sl_pct / 100.0);
         let risk_reward = tp_pct / sl_pct;
 
-        let setup_label = if coin.change_24h_percent >= 1.0 {
-            "Tren Hijau Kuat".to_string()
-        } else if pos_in_range <= 0.35 {
-            "Rebound Support".to_string()
+        let setup_label = if rel_vs_btc >= 3.0 {
+            "Relatif Kuat vs BTC".to_string()
+        } else if coin.change_24h_percent >= 1.5 {
+            "Tren Hijau Sehat".to_string()
         } else {
-            "Scalp Likuid".to_string()
+            "Konsolidasi Likuid".to_string()
         };
 
         let pos_pct = (pos_in_range * 100.0).round() as u32;
         let reason = format!(
-            "Posisi {}% rentang 24j • Volatilitas {:.1}% • Spread {:.2}%",
-            pos_pct, range_24h_pct, coin.spread_pct
+            "RS vs BTC {:+.1}% • Posisi {}% rentang 24j • Spread {:.2}%",
+            rel_vs_btc, pos_pct, coin.spread_pct
         );
 
         candidates.push(DailyBuyPick {

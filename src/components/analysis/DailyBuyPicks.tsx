@@ -59,8 +59,14 @@ export const DailyBuyPicks: React.FC<DailyBuyPicksProps> = ({
           ))}
         </div>
       ) : picks.length === 0 ? (
-        <div className="rounded-2xl border border-white/[0.06] bg-[#12161F] py-12 text-center text-sm text-zinc-400">
-          Belum ada kandidat buy yang memenuhi syarat likuiditas &amp; spread saat ini.
+        <div className="rounded-2xl border border-amber-500/20 bg-[#151620] py-10 px-5 text-center space-y-1.5">
+          <div className="text-sm font-bold text-amber-300">
+            0 Koin Lolos Filter Ketat Hari Ini — Tahan Saldo Rupiah Anda
+          </div>
+          <p className="text-xs text-zinc-400 max-w-xl mx-auto leading-relaxed">
+            Pasar Indodax sedang turun / merah sehingga tidak ada koin yang lolos syarat Anti Pisau
+            Jatuh (wajib hijau sehat, kuat melawan BTC, volume ≥ Rp 1 Miliar, &amp; spread ≤ 0,45%).
+          </p>
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">

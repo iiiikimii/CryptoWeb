@@ -514,7 +514,7 @@ pub struct MarketHealthSummary {
     pub anti_loss_note: String,
 }
 
-/// Satu kandidat koin hasil analisis candlestick 15m + 1H + 4H resmi Indodax.
+/// Satu kandidat koin hasil analisis mendalam 15m + 1H + 4H + 1D + Orderbook Live + Backtest 10 Hari Indodax.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ForecastCoin {
@@ -522,17 +522,27 @@ pub struct ForecastCoin {
     pub symbol: String,
     pub base_asset: String,
     pub name: String,
+    pub action_status: String, // "buy" (Lulus 6 Gerbang) | "wait" (Tunggu Konfirmasi) | "avoid" (Jangan Masuk / Tren Turun)
+    pub gates_passed: u8,      // Jumlah gerbang lulus (0..=6)
+    pub gates_total: u8,       // Total gerbang ketat (6)
+    pub failed_gates: Vec<String>, // Alasan tegas gerbang yang gagal (agar transparan kenapa ditolak)
+    pub trigger_condition: String, // Harga / syarat candle tutup yang wajib ditunggu sebelum beli
     pub horizon_id: String,    // "short" (Menit) | "intraday" (Jam) | "tomorrow" (Esok Hari)
     pub horizon_badge: String, // "⚡ 30–90 Menit" | "⏱️ 2–8 Jam" | "🌅 Esok Hari (12–24 Jam)"
     pub eta_label: String,     // Estimasi waktu realistis berbasis ATR riil Indodax
     pub eta_basis: String,     // Rumus transparan jarak TP ÷ volatilitas riil
-    pub confidence_score: u8,  // 0–100 (Skor konfluensi multi-timeframe)
-    pub verdict_label: String, // "Konfluensi Sangat Kuat" | "Akumulasi Potensial" | "Pantau di Zona Limit"
-    pub setup_type: String,    // Misal "Akumulasi Higher-Low 4H", "Bollinger Squeeze 1H", "Rebound Support 15m"
+    pub confidence_score: u8,  // 0–100 (Skor konfluensi multi-timeframe ketat)
+    pub verdict_label: String, // "LAYAK BELI TERKONFIRMASI" | "TUNGGU KONFIRMASI" | "JANGAN BELI — TREN TURUN"
+    pub setup_type: String,    // Misal "Akumulasi Higher-Low 4H", "Relatif Kuat vs BTC", "Tren Turun (Hindari)"
     pub last_price: f64,
     pub change_24h_percent: f64,
+    pub relative_strength_vs_btc: f64, // Selisih performa 24j koin dibanding BTC/IDR
     pub volume_24h_idr: f64,
     pub spread_pct: f64,
+    pub buyer_pressure_pct: f64, // Tekanan beli orderbook live Indodax (50% jika belum dicek)
+    pub backtest_win_rate: u8,   // Win rate nyata 10 hari terakhir pada candle 1H koin ini (0–100)
+    pub backtest_wins: u8,
+    pub backtest_trades: u8,
     pub limit_entry_price: f64,
     pub entry_discount_pct: f64,
     pub tp1_price: f64,
@@ -552,12 +562,14 @@ pub struct ForecastCoin {
     pub sparkline: Vec<f64>,
 }
 
-/// Respon penuh `GET /api/forecast` (100% OHLCV & summaries resmi Indodax).
+/// Respon penuh `GET /api/forecast` (100% OHLCV, Orderbook & summaries resmi Indodax).
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ForecastResponse {
     pub market_health: MarketHealthSummary,
-    pub candidates: Vec<ForecastCoin>,
+    pub actionable_buys: Vec<ForecastCoin>, // HANYA koin yang lulus ketat 6 gerbang anti-minus
+    pub watchlist_wait: Vec<ForecastCoin>,  // Koin yang belum layak beli / ditolak + syarat tunggu konfirmasi
+    pub candidates: Vec<ForecastCoin>,      // Gabungan terurut (kompatibilitas mundur)
     pub scanned_pairs: usize,
     pub deep_analyzed_pairs: usize,
     pub updated_at: i64,

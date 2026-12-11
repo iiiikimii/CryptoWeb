@@ -1,15 +1,24 @@
 /**
- * Radar Proyeksi Multi-Timeframe Mendalam (Menit · Jam · Esok Hari H+1).
- * 100% dihitung di Backend Rust menggunakan candlestick resmi Indodax (`15m`, `1H`, & `4H`)
- * + penyelarasan tren pemimpin pasar BTC/IDR + estimasi waktu realistis berbasis ATR riil.
+ * Radar Proyeksi Multi-Timeframe Anti-Minus (Menit · Jam · Esok Hari H+1).
+ * 100% data resmi Indodax (`15m`, `1H`, `4H`, `1D` + Orderbook Live + Mini-Backtest 10 Hari).
+ *
+ * Pemisahan TEGAS agar pengguna tidak tertipu koin tren turun:
+ * 1. `Koin LAYAK BELI Terkonfirmasi (6/6 Gerbang)` — HANYA koin yang benar-benar lolos seluruh 6 gerbang
+ *    (tidak sedang turun, tren 1H+4H+1D naik, kuat vs BTC, orderbook sehat, backtest 10 hari >= 55%).
+ *    Jika 0 koin lolos saat pasar jatuh (misal BTC -6%), tampilkan MODE AMAN: TAHAN RUPIAH!
+ * 2. `Daftar Pantauan / DITOLAK (BELUM LAYAK BELI)` — menampilkan koin populer/terlikuid yang GAGAL gerbang
+ *    lengkap dengan alasan tegas kenapa ditolak & syarat harga breakout yang wajib ditunggu.
  */
 
 import React, { useMemo, useState } from 'react';
 import {
+  AlertOctagon,
   AlertTriangle,
   ArrowUpRight,
+  Ban,
   CheckCircle2,
   Clock,
+  FlaskConical,
   Newspaper,
   RefreshCw,
   ShieldAlert,
@@ -48,14 +57,13 @@ interface ForecastRadarProps {
 }
 
 const SAMPLE_CAPITAL_IDR = 400_000;
-
 type HorizonFilter = 'all' | ForecastHorizonId;
 
-const HORIZON_FILTERS: { id: HorizonFilter; label: string; desc: string }[] = [
-  { id: 'all', label: 'Semua Horizon', desc: 'Semua kandidat multi-timeframe' },
-  { id: 'tomorrow', label: 'Esok Hari (12–24 Jam)', desc: 'Struktur 4H & ruang 10 hari' },
-  { id: 'intraday', label: 'Intraday (2–8 Jam)', desc: 'Squeeze & momentum 1 Jam' },
-  { id: 'short', label: 'Cepat (30–90 Menit)', desc: 'Pantulan & breakout 15 Menit' },
+const HORIZON_FILTERS: { id: HorizonFilter; label: string }[] = [
+  { id: 'all', label: 'Semua Horizon' },
+  { id: 'tomorrow', label: 'Esok Hari (12–24 Jam)' },
+  { id: 'intraday', label: 'Intraday (2–8 Jam)' },
+  { id: 'short', label: 'Cepat (30–90 Menit)' },
 ];
 
 export const ForecastRadar: React.FC<ForecastRadarProps> = ({
@@ -79,21 +87,23 @@ export const ForecastRadar: React.FC<ForecastRadarProps> = ({
     return map;
   }, [newsCalls]);
 
-  const counts = useMemo(() => {
-    const list = forecast?.candidates ?? [];
-    return {
-      all: list.length,
-      tomorrow: list.filter((c) => c.horizonId === 'tomorrow').length,
-      intraday: list.filter((c) => c.horizonId === 'intraday').length,
-      short: list.filter((c) => c.horizonId === 'short').length,
-    };
-  }, [forecast]);
+  const actionableBuys = forecast?.actionableBuys ?? [];
+  const watchlistWait = forecast?.watchlistWait ?? [];
 
-  const visibleCandidates = useMemo(() => {
-    const list = forecast?.candidates ?? [];
-    if (filter === 'all') return list;
-    return list.filter((c) => c.horizonId === filter);
-  }, [forecast, filter]);
+  const buyCounts = useMemo(
+    () => ({
+      all: actionableBuys.length,
+      tomorrow: actionableBuys.filter((c) => c.horizonId === 'tomorrow').length,
+      intraday: actionableBuys.filter((c) => c.horizonId === 'intraday').length,
+      short: actionableBuys.filter((c) => c.horizonId === 'short').length,
+    }),
+    [actionableBuys]
+  );
+
+  const visibleBuys = useMemo(() => {
+    if (filter === 'all') return actionableBuys;
+    return actionableBuys.filter((c) => c.horizonId === filter);
+  }, [actionableBuys, filter]);
 
   const health = forecast?.marketHealth;
 
@@ -101,7 +111,7 @@ export const ForecastRadar: React.FC<ForecastRadarProps> = ({
     health?.regimeTone === 'bullish'
       ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
       : health?.regimeTone === 'bearish'
-        ? 'bg-rose-500/15 text-rose-300 border-rose-500/30'
+        ? 'bg-rose-500/15 text-rose-300 border-rose-500/35'
         : 'bg-amber-500/15 text-amber-300 border-amber-500/30';
 
   const biasChipClass = (bias: string) =>
@@ -111,7 +121,8 @@ export const ForecastRadar: React.FC<ForecastRadarProps> = ({
         ? 'bg-rose-500/10 border-rose-500/25 text-rose-300'
         : 'bg-white/[0.04] border-white/[0.08] text-zinc-300';
 
-  const renderCard = (coin: ForecastCoin) => {
+  /** Kartu Koin yang LULUS 6/6 GERBANG KETAT (Benar-Benar Layak Beli) */
+  const renderActionableCard = (coin: ForecastCoin) => {
     const active = coin.pair === selectedPair;
     const starred = isFavorite(coin.pair);
     const isUp = coin.change24hPercent >= 0;
@@ -128,32 +139,29 @@ export const ForecastRadar: React.FC<ForecastRadarProps> = ({
           ? 'bg-sky-500/15 text-sky-300 border-sky-500/30'
           : 'bg-amber-500/15 text-amber-300 border-amber-500/30';
 
-    const scoreTheme =
-      coin.confidenceScore >= 76
-        ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
-        : coin.confidenceScore >= 64
-          ? 'bg-sky-500/15 text-sky-300 border-sky-500/35'
-          : 'bg-amber-500/15 text-amber-300 border-amber-500/35';
-
     return (
       <article
         key={coin.pair}
         className={`rounded-2xl border p-5 flex flex-col justify-between gap-4 transition-all ${
           active
-            ? 'bg-[#161C28] border-emerald-500/50 shadow-xl shadow-emerald-950/20'
-            : 'bg-[#12161F] border-white/[0.07] hover:border-white/[0.16]'
+            ? 'bg-[#161E2B] border-emerald-400/60 shadow-xl shadow-emerald-950/25'
+            : 'bg-[#121822] border-emerald-500/30 hover:border-emerald-400/50'
         }`}
       >
-        {/* 1. Header Koin + Skor + Horizon */}
         <div className="space-y-3">
+          {/* Header: Status Lulus 6/6 + Horizon + Skor */}
           <div className="flex items-start justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
               <TokenAvatar symbol={coin.baseAsset} size="md" />
               <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
                   <span className="text-base font-bold text-white">{coin.symbol}</span>
+                  <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500 text-zinc-950">
+                    <ShieldCheck className="w-3 h-3" />
+                    LULUS {coin.gatesPassed}/{coin.gatesTotal}
+                  </span>
                   <span
-                    className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full border ${horizonTheme}`}
+                    className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${horizonTheme}`}
                   >
                     {coin.horizonBadge}
                   </span>
@@ -166,9 +174,7 @@ export const ForecastRadar: React.FC<ForecastRadarProps> = ({
             </div>
 
             <div className="flex items-center gap-1.5 shrink-0">
-              <div
-                className={`px-2.5 py-1 rounded-xl border text-center leading-tight ${scoreTheme}`}
-              >
+              <div className="px-2.5 py-1 rounded-xl border border-emerald-500/35 bg-emerald-500/15 text-emerald-300 text-center leading-tight">
                 <div className="text-xs font-mono num-tabular font-bold">
                   {coin.confidenceScore}/100
                 </div>
@@ -191,38 +197,54 @@ export const ForecastRadar: React.FC<ForecastRadarProps> = ({
             </div>
           </div>
 
-          {/* 2. Kotak Estimasi Waktu Realistis (Berapa Menit / Jam / Esok Hari) */}
-          <div className="rounded-xl border border-white/[0.07] bg-[#0C1017] p-3 flex flex-wrap items-center justify-between gap-3">
-            <div className="space-y-0.5 min-w-0">
-              <div className="flex items-center gap-1.5 text-xs font-bold text-white">
-                <Clock className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                <span>{coin.etaLabel}</span>
-                <span className="text-[11px] font-medium text-emerald-400">
-                  · {coin.verdictLabel}
-                </span>
+          {/* Estimasi Waktu + Harga Live + Bukti Backtest 10 Hari & Orderbook */}
+          <div className="rounded-xl border border-emerald-500/20 bg-[#0B1018] p-3 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="space-y-0.5 min-w-0">
+                <div className="flex items-center gap-1.5 text-xs font-bold text-white">
+                  <Clock className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                  <span>{coin.etaLabel}</span>
+                </div>
+                <p className="text-[11px] text-zinc-400 leading-relaxed">{coin.etaBasis}</p>
               </div>
-              <p className="text-[11px] text-zinc-400 leading-relaxed">{coin.etaBasis}</p>
+
+              <div className="flex items-center gap-3 shrink-0">
+                <div className="text-right">
+                  <div className="text-[10px] text-zinc-500">Harga Live Indodax</div>
+                  <div className="text-sm font-mono num-tabular font-bold text-white">
+                    {formatIdrPrice(coin.lastPrice)}
+                  </div>
+                  <div
+                    className={`text-[11px] font-mono num-tabular font-semibold ${
+                      isUp ? 'text-emerald-400' : 'text-rose-400'
+                    }`}
+                  >
+                    {formatPercent(coin.change24hPercent)} (24j)
+                  </div>
+                </div>
+                <Sparkline data={coin.sparkline} isPositive={isUp} width={84} height={32} />
+              </div>
             </div>
 
-            <div className="flex items-center gap-3 shrink-0">
-              <div className="text-right">
-                <div className="text-[10px] text-zinc-500">Harga Live Indodax</div>
-                <div className="text-sm font-mono num-tabular font-bold text-white">
-                  {formatIdrPrice(coin.lastPrice)}
-                </div>
-                <div
-                  className={`text-[11px] font-mono num-tabular font-semibold ${
-                    isUp ? 'text-emerald-400' : 'text-rose-400'
-                  }`}
-                >
-                  {formatPercent(coin.change24hPercent)} (24j)
-                </div>
-              </div>
-              <Sparkline data={coin.sparkline} isPositive={isUp} width={86} height={34} />
+            <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-white/[0.06] text-[11px] font-mono">
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-500/10 text-emerald-300 border border-emerald-500/20">
+                <FlaskConical className="w-3 h-3" />
+                Backtest 10H:{' '}
+                {coin.backtestTrades > 0
+                  ? `${coin.backtestWins}/${coin.backtestTrades} (${coin.backtestWinRate}%)`
+                  : 'Baru Breakout'}
+              </span>
+              <span className="px-2 py-0.5 rounded-md bg-sky-500/10 text-sky-300 border border-sky-500/20">
+                RS vs BTC: {coin.relativeStrengthVsBtc >= 0 ? '+' : ''}
+                {coin.relativeStrengthVsBtc.toFixed(1)}%
+              </span>
+              <span className="px-2 py-0.5 rounded-md bg-white/[0.05] text-zinc-300 border border-white/[0.08]">
+                Orderbook Bid: {coin.buyerPressurePct.toFixed(0)}%
+              </span>
             </div>
           </div>
 
-          {/* 3. Matriks Konfirmasi 3 Timeframe Asli Indodax (15m · 1H · 4H) */}
+          {/* Matriks 3 Timeframe Indodax */}
           <div className="grid grid-cols-3 gap-2">
             {coin.tfSignals.map((sig) => (
               <div
@@ -237,7 +259,7 @@ export const ForecastRadar: React.FC<ForecastRadarProps> = ({
             ))}
           </div>
 
-          {/* 4. Rencana Eksekusi Anti-Rugi (Limit Entry · TP 1 · TP 2 · Cut Loss) */}
+          {/* Rencana Eksekusi 4 Kotak */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs font-mono num-tabular">
             <div className="rounded-xl bg-[#0C1017] border border-sky-500/25 px-3 py-2.5">
               <div className="text-[10px] font-sans font-semibold text-sky-300">
@@ -289,12 +311,12 @@ export const ForecastRadar: React.FC<ForecastRadarProps> = ({
             </div>
           </div>
 
-          {/* 5. Bukti Teknis Nyata + Syarat Batal + Risiko */}
+          {/* Bukti Teknis + Syarat Batal */}
           <div className="space-y-2 text-xs">
             <div className="rounded-xl bg-[#0C1017] border border-white/[0.05] p-3 space-y-1.5">
-              <div className="text-[11px] font-semibold text-zinc-300 flex items-center gap-1.5">
+              <div className="text-[11px] font-semibold text-emerald-300 flex items-center gap-1.5">
                 <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-                <span>Kenapa Koin Ini Berpotensi Naik? (Data Resmi Indodax)</span>
+                <span>Bukti Lolos 6 Gerbang Ketat Indodax</span>
               </div>
               <ul className="space-y-1 text-[11px] text-zinc-400 leading-relaxed">
                 {coin.reasons.map((r, idx) => (
@@ -310,8 +332,7 @@ export const ForecastRadar: React.FC<ForecastRadarProps> = ({
               <div className="rounded-xl bg-sky-500/10 border border-sky-500/25 px-3 py-2 text-[11px] text-sky-200 flex items-start gap-2">
                 <Newspaper className="w-3.5 h-3.5 text-sky-400 shrink-0 mt-0.5" />
                 <span>
-                  <strong>Berita Resmi Indodax ({matchedNews.callType}):</strong>{' '}
-                  {matchedNews.headline}
+                  <strong>Berita Indodax ({matchedNews.callType}):</strong> {matchedNews.headline}
                 </span>
               </div>
             )}
@@ -323,14 +344,13 @@ export const ForecastRadar: React.FC<ForecastRadarProps> = ({
                   <strong>Syarat Batal:</strong> {coin.invalidationRule}
                 </div>
                 <div className="text-rose-200/80">
-                  <strong>Waspada:</strong> {coin.riskWarning}
+                  <strong>Catatan Risiko:</strong> {coin.riskWarning}
                 </div>
               </div>
             </div>
           </div>
         </div>
 
-        {/* 6. Footer Aksi */}
         <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/[0.06] text-xs">
           <span className="text-[11px] text-zinc-500">
             Simulasi Rp 400 rb · Sudah potong fee Indodax 0,51%
@@ -348,33 +368,129 @@ export const ForecastRadar: React.FC<ForecastRadarProps> = ({
     );
   };
 
+  /** Kartu Koin yang DITOLAK / BELUM LAYAK BELI — Transparan agar pengguna tahu kenapa JANGAN beli */
+  const renderWatchlistCard = (coin: ForecastCoin) => {
+    const isAvoid = coin.actionStatus === 'avoid';
+    const isUp = coin.change24hPercent >= 0;
+
+    return (
+      <article
+        key={coin.pair}
+        className={`rounded-2xl border p-4 flex flex-col justify-between gap-3 ${
+          isAvoid
+            ? 'bg-[#171219] border-rose-500/25'
+            : 'bg-[#131620] border-amber-500/25'
+        }`}
+      >
+        <div className="space-y-2.5">
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <TokenAvatar symbol={coin.baseAsset} size="sm" />
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-sm font-bold text-white">{coin.symbol}</span>
+                  <span
+                    className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                      isAvoid
+                        ? 'bg-rose-500/15 text-rose-300 border-rose-500/35'
+                        : 'bg-amber-500/15 text-amber-300 border-amber-500/35'
+                    }`}
+                  >
+                    {isAvoid ? (
+                      <>
+                        <Ban className="w-3 h-3" />
+                        DITOLAK · JANGAN BELI
+                      </>
+                    ) : (
+                      <>
+                        <Clock className="w-3 h-3" />
+                        TUNGGU KONFIRMASI
+                      </>
+                    )}
+                  </span>
+                </div>
+                <div className="text-[11px] font-mono text-zinc-400 mt-0.5">
+                  {formatIdrPrice(coin.lastPrice)} ·{' '}
+                  <span className={isUp ? 'text-emerald-400' : 'text-rose-400'}>
+                    {formatPercent(coin.change24hPercent)} (24j)
+                  </span>{' '}
+                  · Lolos {coin.gatesPassed}/{coin.gatesTotal} Gerbang
+                </div>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => onSelectCoinWithTf(coin.pair, coin.recommendedChartTf)}
+              className="px-2.5 py-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] text-[11px] font-semibold text-zinc-300 shrink-0"
+            >
+              Lihat Chart
+            </button>
+          </div>
+
+          {/* Matriks 3 Timeframe singkat */}
+          <div className="grid grid-cols-3 gap-1.5">
+            {coin.tfSignals.map((sig) => (
+              <div
+                key={sig.label}
+                className={`rounded-lg border px-2 py-1.5 text-[10px] ${biasChipClass(sig.bias)}`}
+              >
+                <div className="font-bold opacity-80">{sig.label}</div>
+                <div className="font-mono truncate">{sig.summary}</div>
+              </div>
+            ))}
+          </div>
+
+          {/* Alasan tegas kenapa GAGAL / DILARANG BELI */}
+          <div className="rounded-xl bg-black/30 border border-white/[0.06] p-2.5 space-y-1 text-[11px]">
+            <div className="font-semibold text-rose-300">Alasan Belum Layak Beli:</div>
+            <ul className="space-y-1 text-zinc-400 leading-snug">
+              {coin.failedGates.slice(0, 2).map((reason, idx) => (
+                <li key={idx} className="flex items-start gap-1.5">
+                  <span className="text-rose-400 font-bold">✕</span>
+                  <span>{reason}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+
+          <div className="text-[11px] text-amber-200/90 leading-snug">
+            <strong>Syarat Tunggu:</strong> {coin.triggerCondition}
+          </div>
+        </div>
+      </article>
+    );
+  };
+
   return (
-    <section className="space-y-4">
-      {/* Header Utama Fitur */}
+    <section className="space-y-5">
+      {/* Header Utama & Barometer Kesehatan Pasar Indodax */}
       <div className="rounded-2xl border border-emerald-500/20 bg-gradient-to-br from-[#121926] via-[#12161F] to-[#11151E] p-5 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="space-y-1">
             <div className="flex flex-wrap items-center gap-2">
               <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
                 <Sparkles className="w-3 h-3" />
-                Analisis Multi-Timeframe 15m · 1H · 4H (100% Indodax)
+                Filter Ketat 6 Gerbang + Backtest 10 Hari + Orderbook Live Indodax
               </span>
               {forecast && (
                 <span className="text-[11px] text-zinc-400 font-mono">
-                  {forecast.scannedPairs} pasar disaring → {forecast.deepAnalyzedPairs} koin
-                  dianalisis mendalam · {formatWibTime(forecast.updatedAt)} WIB
+                  {forecast.scannedPairs} koin dipindai → {forecast.deepAnalyzedPairs} dianalisis
+                  mendalam →{' '}
+                  <strong className="text-emerald-400">{actionableBuys.length} Layak Beli</strong> ·{' '}
+                  {formatWibTime(forecast.updatedAt)} WIB
                 </span>
               )}
             </div>
             <h2 className="text-lg sm:text-xl font-bold text-white tracking-tight flex items-center gap-2">
               <TrendingUp className="w-5 h-5 text-emerald-400 shrink-0" />
-              <span>Radar Koin Potensi Naik (Menit · Jam · Esok Hari H+1)</span>
+              <span>Radar Koin Layak Beli (Menit · Jam · Esok Hari H+1)</span>
             </h2>
             <p className="text-xs sm:text-sm text-zinc-400 max-w-3xl leading-relaxed">
-              Memindai candlestick resmi Indodax <strong>15 Menit, 1 Jam (240 candle / 10 hari), dan 4 Jam</strong>{' '}
-              untuk mendeteksi akumulasi Higher-Low, Bollinger Squeeze, MACD, dan jarak volatilitas ATR riil —
-              lengkap dengan <strong>Antre Limit Beli, TP 1, TP 2 Esok Hari, &amp; Syarat Cut Loss</strong> agar Anda
-              tidak asal masuk dan tidak lagi membeli di pucuk.
+              Setiap koin WAJIB lulus <strong>6 Gerbang Anti-Minus</strong> (15m, 1H, 4H, 1D, Orderbook
+              Live, kekuatan relatif vs BTC, &amp; Backtest 10 hari ≥ 55%). Koin yang sedang merah
+              atau tren turun (termasuk BTC jika sedang anjlok) <strong>otomatis diblokir</strong>{' '}
+              agar Anda tidak lagi tertipu sinyal beli palsu.
             </p>
           </div>
 
@@ -389,7 +505,7 @@ export const ForecastRadar: React.FC<ForecastRadarProps> = ({
           </button>
         </div>
 
-        {/* Barometer Kesehatan Pasar Indodax & Porsi Modal Anti-Rugi */}
+        {/* Barometer Pasar Indodax (BTC 1H & 4H + % Hijau) */}
         {health && (
           <div className="rounded-xl border border-white/[0.07] bg-[#0B0F17] p-4 grid grid-cols-1 lg:grid-cols-12 gap-4 items-center">
             <div className="lg:col-span-5 space-y-1.5">
@@ -397,19 +513,19 @@ export const ForecastRadar: React.FC<ForecastRadarProps> = ({
                 <span
                   className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold border ${regimeBadgeClass}`}
                 >
-                  <ShieldCheck className="w-3.5 h-3.5" />
+                  {health.regimeTone === 'bearish' ? (
+                    <AlertOctagon className="w-3.5 h-3.5" />
+                  ) : (
+                    <ShieldCheck className="w-3.5 h-3.5" />
+                  )}
                   {health.regimeLabel}
                 </span>
                 <span className="text-xs font-mono text-zinc-300">
                   {health.indodaxGreenPct}% Koin IDR Hijau
                 </span>
               </div>
-              <div className="text-xs text-zinc-300 font-semibold">
-                {health.capitalAdvice}
-              </div>
-              <p className="text-[11px] text-zinc-400 leading-relaxed">
-                {health.antiLossNote}
-              </p>
+              <div className="text-xs text-white font-semibold">{health.capitalAdvice}</div>
+              <p className="text-[11px] text-zinc-400 leading-relaxed">{health.antiLossNote}</p>
             </div>
 
             <div className="lg:col-span-7 grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs font-mono num-tabular">
@@ -468,65 +584,58 @@ export const ForecastRadar: React.FC<ForecastRadarProps> = ({
               </div>
 
               <div className="rounded-xl bg-[#12161F] border border-white/[0.05] px-3 py-2">
-                <div className="text-[10px] font-sans text-zinc-500">Aturan Emas</div>
-                <div className="font-sans font-bold text-amber-300 mt-1 text-[11px]">
-                  Wajib Limit + SL
+                <div className="text-[10px] font-sans text-zinc-500">Lolos 6/6 Gerbang</div>
+                <div
+                  className={`font-bold mt-1 text-sm ${
+                    actionableBuys.length > 0 ? 'text-emerald-400' : 'text-rose-400'
+                  }`}
+                >
+                  {actionableBuys.length} Koin
                 </div>
                 <div className="text-[10px] font-sans text-zinc-500">
-                  Jangan All-In / FOMO
+                  {actionableBuys.length > 0 ? 'Siap Antre Limit' : 'Tahan Rupiah'}
                 </div>
               </div>
             </div>
           </div>
         )}
 
-        {/* Filter Horizon Waktu */}
-        <div className="flex flex-wrap items-center gap-2">
-          {HORIZON_FILTERS.map((item) => {
-            const active = filter === item.id;
-            const count = counts[item.id];
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setFilter(item.id)}
-                className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold border transition-all ${
-                  active
-                    ? 'bg-white text-zinc-950 border-white shadow-sm'
-                    : 'bg-[#0C1017] text-zinc-300 border-white/[0.08] hover:border-white/[0.2] hover:text-white'
-                }`}
-              >
-                <span>{item.label}</span>
-                <span
-                  className={`text-[11px] font-mono px-1.5 py-0.5 rounded-md ${
-                    active ? 'bg-zinc-900/15 text-zinc-900' : 'bg-white/[0.06] text-zinc-400'
+        {/* Filter Horizon untuk Koin Layak Beli */}
+        {actionableBuys.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2">
+            {HORIZON_FILTERS.map((item) => {
+              const active = filter === item.id;
+              const count = buyCounts[item.id];
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setFilter(item.id)}
+                  className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold border transition-all ${
+                    active
+                      ? 'bg-white text-zinc-950 border-white shadow-sm'
+                      : 'bg-[#0C1017] text-zinc-300 border-white/[0.08] hover:border-white/[0.2] hover:text-white'
                   }`}
                 >
-                  {count}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Catatan Transparansi Anti-Rugi */}
-        <div className="rounded-xl bg-amber-500/[0.06] border border-amber-500/20 px-3.5 py-2.5 text-[11px] text-amber-200/90 flex items-start gap-2">
-          <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-          <span>
-            <strong>Transparansi Penting:</strong> Tidak ada sistem di dunia yang bisa menjamin
-            harga crypto pasti naik 100%. Estimasi menit/jam/esok hari di atas adalah{' '}
-            <strong>probabilitas kuantitatif dari candlestick resmi &amp; ATR riil Indodax</strong>.
-            Kunci agar tidak rugi terus: <strong>(1) Selalu antre di Harga Limit</strong>,{' '}
-            <strong>(2) Jual 50–70% di TP 1</strong>, dan{' '}
-            <strong>(3) Wajib Cut Loss jika Syarat Batal tembus</strong>.
-          </span>
-        </div>
+                  <span>{item.label}</span>
+                  <span
+                    className={`text-[11px] font-mono px-1.5 py-0.5 rounded-md ${
+                      active ? 'bg-zinc-900/15 text-zinc-900' : 'bg-white/[0.06] text-zinc-400'
+                    }`}
+                  >
+                    {count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* Error State */}
       {error && !forecast && (
         <div className="rounded-2xl border border-rose-500/25 bg-[#1A1318] p-4 flex flex-wrap items-center justify-between gap-2 text-xs text-rose-200">
-          <span>Gagal memuat analisis multi-timeframe Indodax ({error}).</span>
+          <span>Gagal memuat analisis 6-gerbang Indodax ({error}).</span>
           <button
             type="button"
             onClick={onRefresh}
@@ -537,39 +646,85 @@ export const ForecastRadar: React.FC<ForecastRadarProps> = ({
         </div>
       )}
 
-      {/* Loading Skeleton */}
+      {/* BAGIAN 1: KOIN LAYAK BELI TERKONFIRMASI (LULUS 6/6 GERBANG) */}
       {isLoading && !forecast ? (
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-          {[0, 1, 2, 3].map((idx) => (
+          {[0, 1].map((idx) => (
             <div
               key={idx}
-              className="h-80 rounded-2xl border border-white/[0.06] bg-[#12161F] animate-pulse p-5 space-y-3"
+              className="h-72 rounded-2xl border border-white/[0.06] bg-[#12161F] animate-pulse p-5 space-y-3"
             >
-              <div className="h-5 w-48 bg-zinc-800 rounded" />
-              <div className="h-14 bg-zinc-800/70 rounded-xl" />
+              <div className="h-5 w-52 bg-zinc-800 rounded" />
+              <div className="h-16 bg-zinc-800/70 rounded-xl" />
               <div className="grid grid-cols-4 gap-2">
                 <div className="h-16 bg-zinc-800/60 rounded-xl" />
                 <div className="h-16 bg-zinc-800/60 rounded-xl" />
                 <div className="h-16 bg-zinc-800/60 rounded-xl" />
                 <div className="h-16 bg-zinc-800/60 rounded-xl" />
               </div>
-              <div className="h-24 bg-zinc-800/50 rounded-xl" />
             </div>
           ))}
         </div>
-      ) : visibleCandidates.length === 0 ? (
-        <div className="rounded-2xl border border-white/[0.06] bg-[#12161F] py-10 px-4 text-center space-y-2">
-          <div className="text-sm font-semibold text-zinc-200">
-            Belum ada koin yang cocok di filter horizon ini saat ini.
+      ) : actionableBuys.length === 0 ? (
+        <div className="rounded-2xl border border-rose-500/35 bg-gradient-to-br from-[#1C1219] to-[#13141E] p-6 space-y-3">
+          <div className="flex items-start gap-3">
+            <div className="p-2.5 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-400 shrink-0">
+              <AlertTriangle className="w-6 h-6" />
+            </div>
+            <div className="space-y-1.5">
+              <div className="text-base sm:text-lg font-bold text-white">
+                MODE PROTEKSI MODAL: 0 Koin Layak Beli Esok Hari — Tahan Saldo Rupiah Anda!
+              </div>
+              <p className="text-xs sm:text-sm text-rose-200/90 leading-relaxed">
+                Dari <strong>{forecast?.scannedPairs ?? 400}+ koin Indodax</strong> yang dipindai
+                secara mendalam, <strong>BELUM ADA SATU PUN</strong> yang lolos 6/6 Gerbang Ketat
+                Anti-Minus (tren 1H+4H+1D naik, kuat melawan BTC, orderbook mendukung, dan backtest
+                10 hari ≥ 55%).
+              </p>
+              <p className="text-xs text-zinc-300 leading-relaxed">
+                <strong>Kenapa ini menyelamatkan uang Anda?</strong> Memaksa beli saat BTC &amp;
+                pasar merah adalah penyebab #1 trader selalu minus keesokan paginya. Tetap simpan
+                Rupiah Anda sampai ada koin yang benar-benar lolos 6/6 Gerbang di atas!
+              </p>
+            </div>
           </div>
-          <p className="text-xs text-zinc-400">
-            Pilih filter <strong>&quot;Semua Horizon&quot;</strong> untuk melihat seluruh hasil
-            analisis 15m · 1H · 4H atau tekan <strong>Pindai Ulang</strong>.
-          </p>
+        </div>
+      ) : visibleBuys.length === 0 ? (
+        <div className="rounded-2xl border border-white/[0.06] bg-[#12161F] py-8 px-4 text-center text-xs text-zinc-400">
+          Tidak ada koin Layak Beli pada horizon ini. Pilih <strong>&quot;Semua Horizon&quot;</strong>{' '}
+          untuk melihat {actionableBuys.length} koin yang lulus 6/6 Gerbang.
         </div>
       ) : (
-        <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-          {visibleCandidates.map(renderCard)}
+        <div className="space-y-3">
+          <div className="flex items-center gap-2 text-sm font-bold text-emerald-400">
+            <ShieldCheck className="w-4 h-4" />
+            <span>
+              Koin LAYAK BELI Terkonfirmasi — Lulus 6/6 Gerbang Ketat ({visibleBuys.length})
+            </span>
+          </div>
+          <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+            {visibleBuys.map(renderActionableCard)}
+          </div>
+        </div>
+      )}
+
+      {/* BAGIAN 2: DAFTAR PANTAUAN / DITOLAK (BUKAN SARAN BELI — TRANSPARANSI PENUH) */}
+      {watchlistWait.length > 0 && (
+        <div className="space-y-3 pt-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-sm font-bold text-zinc-200">
+              <Ban className="w-4 h-4 text-rose-400" />
+              <span>
+                Daftar Pantauan / DITOLAK Sistem ({watchlistWait.length}) — BUKAN Saran Beli
+              </span>
+            </div>
+            <span className="text-[11px] text-zinc-500">
+              Menunjukkan alasan tegas kenapa koin populer/BTC sedang DILARANG masuk
+            </span>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
+            {watchlistWait.map(renderWatchlistCard)}
+          </div>
         </div>
       )}
     </section>

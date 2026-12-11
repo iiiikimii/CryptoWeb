@@ -1121,30 +1121,30 @@ pub fn build_trade_advisor(
     let realistic_tp2_price = ideal_entry_price * (1.0 + realistic_tp2_pct / 100.0);
     let realistic_sl_price = ideal_entry_price * (1.0 - realistic_sl_pct / 100.0);
 
-    // 7. Penilaian Skor Chart-First (Berimbang, Realistis, Tidak Memblokir Semua Koin)
+    // 7. Penilaian Skor Ketat Anti-Minus (Mulai netral 50 — wajib bukti nyata, tidak asal beri Buy!)
     let mut red_flags: Vec<String> = Vec::new();
     let mut green_flags: Vec<String> = Vec::new();
-    let mut safety: i32 = 58;
+    let mut safety: i32 = 50;
 
     // Faktor utama: struktur chart yang sedang dipilih user
     if chart_uptrend {
-        safety += 16;
+        safety += 15;
         green_flags.push(format!(
             "Struktur chart {}m sedang NAIK (EMA 9 di atas EMA 21).",
             timeframe
         ));
-    } else if pos_in_swing <= 0.35 && (rsi_val <= 42.0 || rsi_turning_up) {
-        safety += 14;
+    } else if chart_downtrend {
+        safety -= 18;
+        red_flags.push(format!(
+            "Chart {}m sedang TREN TURUN (EMA 9 < EMA 21 & harga di bawah EMA 9) — dilarang melawan tren!",
+            timeframe
+        ));
+    } else if pos_in_swing <= 0.35 && rsi_val <= 40.0 && rsi_turning_up {
+        safety += 10;
         green_flags.push(format!(
-            "Harga berada di area bawah swing {}m ({:.0}% rentang) — potensi pantulan realistis.",
+            "Harga di area bawah swing {}m ({:.0}% rentang) & RSI mulai melengkung naik.",
             timeframe,
             pos_in_swing * 100.0
-        ));
-    } else if chart_downtrend && candle_pattern_bias == "bearish" {
-        safety -= 22;
-        red_flags.push(format!(
-            "Chart {}m sedang breakdown turun dengan pola {}.",
-            timeframe, candle_pattern
         ));
     }
 
@@ -1213,25 +1213,26 @@ pub fn build_trade_advisor(
         ));
     }
 
-    // Konteks Makro (15m, BTC, Breadth, Berita) -> Sebagai penyesuaian risiko, BUKAN blokir buta
+    // Konteks Makro (15m, BTC, Breadth, Berita) -> Pengaman Anti-Minus Ketat
     if mtf_trend_15m == "bullish" {
-        safety += 8;
+        safety += 10;
         green_flags.push(mtf_summary.clone());
     } else if mtf_trend_15m == "bearish" {
-        safety -= 7;
-        red_flags.push(format!(
-            "Konteks 15m masih turun — gunakan mode Scalp Pantulan Cepat (ambil TP 1, jangan tahan lama)."
-        ));
+        safety -= 16;
+        red_flags.push(
+            "Tren besar 15 Menit sedang TURUN — risiko lanjut jebol sangat tinggi jika memaksa beli."
+                .to_string(),
+        );
     }
 
-    if btc_change_24h <= -4.0 || indodax_green_pct < 25 {
-        safety -= 6;
+    if btc_change_24h <= -3.0 || indodax_green_pct < 28 {
+        safety -= 16;
         red_flags.push(format!(
-            "Pasar harian sedang merah (BTC {:.1}%, {}% koin hijau) — gunakan modal 50% saja & disiplin SL.",
+            "PASAR SEDANG MERAH DERAS (BTC {:.1}%, hanya {}% koin hijau) — sangat berisiko beli saat market jatuh!",
             btc_change_24h, indodax_green_pct
         ));
     } else if btc_change_24h >= 0.5 {
-        safety += 5;
+        safety += 6;
         green_flags.push(format!("BTC/IDR positif (+{:.1}%), mendukung kenaikan altcoin.", btc_change_24h));
     }
 
@@ -1260,55 +1261,75 @@ pub fn build_trade_advisor(
     let swing_low_str = format_idr_inline(swing_low);
     let swing_high_str = format_idr_inline(swing_high);
 
-    let is_falling_knife = candle_pattern.contains("Pisau Jatuh") || (chart_downtrend && candle_pattern_bias == "bearish" && !rsi_turning_up);
+    let is_falling_knife = candle_pattern.contains("Pisau Jatuh")
+        || (chart_downtrend && candle_pattern_bias == "bearish" && !rsi_turning_up)
+        || (chart_downtrend && mtf_trend_15m == "bearish");
+    let macro_crash_block = (btc_change_24h <= -3.0 && mtf_trend_15m == "bearish")
+        || (indodax_green_pct < 28 && !chart_uptrend);
+    let confirmed_oversold_bounce = rsi_val <= 36.0
+        && rsi_turning_up
+        && candle_pattern_bias == "bullish"
+        && orderbook.buyer_pressure_pct >= 54.0;
+    let can_buy = safety_score >= 68
+        && green_flags.len() >= 3
+        && green_flags.len() > red_flags.len()
+        && !chart_downtrend
+        && !macro_crash_block
+        && news_sentiment != "bearish"
+        && (mtf_trend_15m != "bearish" || confirmed_oversold_bounce);
 
     let (action, action_label, setup_type, order_type, wait_condition) = if rsi_val > 70.0 || pos_in_swing > 0.92 {
         (
             "take_profit".to_string(),
-            "AREA PUCUK — AMBIL PROFIT / TUNGGU TURUN".to_string(),
+            "AREA PUCUK — JANGAN BELI / AMBIL PROFIT".to_string(),
             "Tunggu Koreksi".to_string(),
-            format!("ANTRE LIMIT DI {}", entry_str),
+            "JANGAN KEJAR HARGA ATAS".to_string(),
             format!(
-                "Harga sudah dekat puncak swing {}m ({}). Jangan beli di atas — pasang antrean Limit Beli di {} saja.",
+                "Harga sudah dekat puncak swing {}m ({}). Jangan beli di pucuk — tunggu koreksi sehat ke area {} terlebih dahulu.",
                 timeframe, swing_high_str, entry_str
             ),
         )
-    } else if activity.trades_last_1m <= 2 || live_spread_pct > 0.85 || is_falling_knife {
+    } else if activity.trades_last_1m <= 2
+        || live_spread_pct > 0.75
+        || is_falling_knife
+        || macro_crash_block
+        || safety_score < 46
+    {
         (
             "avoid".to_string(),
-            "TAHAN DULU — CHART SEDANG RAWAN".to_string(),
-            "Hindari Sementara".to_string(),
-            "TUNGGU CANDLE HIJAU".to_string(),
+            "JANGAN BELI — TREN TURUN / PASAR RAWAN MINUS".to_string(),
+            "Mode Proteksi Modal".to_string(),
+            "TAHAN SALDO RUPIAH (JANGAN MASUK)".to_string(),
             format!(
-                "Chart {}m sedang rawan (pisau jatuh / spread terlalu lebar / sepi). Tunggu 1 candle hijau tutup kuat di atas {} baru antre beli.",
-                timeframe, entry_str
+                "Chart {}m atau tren 15m/BTC sedang merah turun. Tahan Rupiah Anda! Baru evaluasi lagi jika tren 15m berbalik naik & candle {}m tutup kuat di atas EMA 21.",
+                timeframe, timeframe
             ),
         )
-    } else if safety_score >= 60 {
+    } else if can_buy {
         let setup = if chart_uptrend {
             "Scalp Ikuti Tren"
         } else {
-            "Scalp Pantulan Support"
+            "Scalp Pantulan Terkonfirmasi"
         };
         (
             "buy".to_string(),
-            format!("PELUANG {} — ANTRE LIMIT {}", setup.to_uppercase(), entry_str),
+            format!("LAYAK BELI ({}) — ANTRE LIMIT {}", setup.to_uppercase(), entry_str),
             setup.to_string(),
             format!("LIMIT BUY (MAKER) DI {}", entry_str),
             format!(
-                "Setup chart {}m valid! Pasang antrean Limit Beli di {} dengan target realistis TP 1 di {} (+{:.2}%) dan SL wajib di {}.",
-                timeframe, entry_str, tp1_str, realistic_tp1_pct, sl_str
+                "Konfirmasi multi-indikator valid (Skor {}/100)! Pasang antrean Limit Beli di {} dengan TP 1 di {} (+{:.2}%) dan SL wajib di {}.",
+                safety_score, entry_str, tp1_str, realistic_tp1_pct, sl_str
             ),
         )
     } else {
         (
             "wait".to_string(),
-            format!("SIAP ANTRE LIMIT DI {}", entry_str),
-            "Antre Pullback Limit".to_string(),
-            format!("PASANG LIMIT ORDER DI {}", entry_str),
+            "TUNGGU KONFIRMASI — BELUM LAYAK BELI".to_string(),
+            "Pantau Saja (Belum Entry)".to_string(),
+            "JANGAN MASUK DULU — TUNGGU KONFIRMASI".to_string(),
             format!(
-                "Harga saat ini masih di tengah rentang {}m. Cara terbaik agar tidak minus: JANGAN Market Buy, tapi pasang antrean Limit Beli di {} dan tunggu harga turun menjemput.",
-                timeframe, entry_str
+                "Konfirmasi belum cukup kuat (Skor {}/100). JANGAN pasang beli dulu — tunggu EMA 9 memotong ke atas EMA 21 dengan dukungan volume & candle hijau tutup kuat.",
+                safety_score
             ),
         )
     };

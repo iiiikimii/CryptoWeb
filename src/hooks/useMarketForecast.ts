@@ -8,7 +8,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { ForecastResponse } from '../types/market';
 
-const FORECAST_CACHE_KEY = 'indodax_forecast_cache_v1';
+const FORECAST_CACHE_KEY = 'indodax_forecast_cache_v2';
 const FORECAST_POLL_MS = 60_000;
 
 function isValidForecastCache(data: unknown): data is ForecastResponse {
@@ -17,6 +17,8 @@ function isValidForecastCache(data: unknown): data is ForecastResponse {
   return (
     typeof f.marketHealth === 'object' &&
     f.marketHealth !== null &&
+    Array.isArray(f.actionableBuys) &&
+    Array.isArray(f.watchlistWait) &&
     Array.isArray(f.candidates) &&
     typeof f.updatedAt === 'number' &&
     Number.isFinite(f.updatedAt)

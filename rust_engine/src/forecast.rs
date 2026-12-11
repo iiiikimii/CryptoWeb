@@ -1,10 +1,12 @@
-//! Mesin Proyeksi Multi-Timeframe Mendalam (Menit · Jam · Esok Hari H+1)
+//! Mesin Proyeksi Multi-Timeframe Anti-Minus (Menit · Jam · Esok Hari H+1)
 //! 100% menggunakan data resmi real-time dari `https://indodax.com`:
-//! - `/api/summaries` (menyaring 430+ koin IDR berdasarkan likuiditas & spread ketat)
-//! - `/tradingview/history_v2` timeframe `15` (15 Menit) dan `60` (1 Jam, 240 candle = 10 hari)
-//! - Agregasi akurat candlestick `4 Jam (4H)` langsung dari data OHLCV 1 Jam resmi Indodax
-//! - Penyelarasan dengan tren pemimpin pasar `BTC/IDR` (1H & 4H) + Breadth pasar IDR Indodax
-//! - Estimasi waktu nyata (`Menit`, `Jam`, `Esok Hari 12–24 Jam`) dihitung matematis dari ATR riil Indodax
+//! - `/api/summaries` (menyaring 430+ koin IDR: likuiditas, spread tipis, kekuatan relatif vs BTC)
+//! - `/tradingview/history_v2` timeframe `60` (240 candle 1 Jam = 10 hari) & `15` (15 Menit)
+//! - Agregasi akurat candlestick `4 Jam (4H)` dan `Harian (1D)` dari OHLCV 1 Jam resmi Indodax
+//! - Validasi Orderbook Live (`/api/depth/{pair}`) untuk menolak koin yang ditekan tembok jual
+//! - Mini-Backtest 10 Hari Nyata pada 240 candle 1H koin tersebut untuk menyaring koin rawan SL
+//! - 6 Gerbang Ketat Anti-Minus: jika pasar sedang jatuh (misal BTC -6%), sistem JUJUR menahan
+//!   saran beli (0 koin layak beli) dan menampilkan syarat harga konfirmasi agar pengguna tidak rugi.
 
 use crate::indicators::{
     calculate_atr, calculate_bollinger_bands, calculate_ema, calculate_macd, calculate_rsi_wilder,
@@ -16,6 +18,7 @@ use crate::models::{
     MarketHealthSummary, TimeframeSignal,
 };
 use crate::news::compute_indodax_green_pct;
+use crate::orderbook::analyze_orderbook;
 use std::sync::{Mutex, OnceLock};
 
 const INDODAX_ROUND_TRIP_FEE_PCT: f64 = 0.51;
@@ -25,7 +28,7 @@ const EXCLUDED_STABLE_BASES: &[&str] = &[
     "rlusd", "eur", "eurs", "xaut", "paxg", "gusd",
 ];
 
-/// Cache memori 55 detik untuk hasil pemindaian multi-timeframe agar respons instan & aman dari rate-limit.
+/// Cache memori 55 detik agar pemindaian 10 koin + orderbook + backtest instan & aman rate-limit.
 static FORECAST_CACHE: OnceLock<Mutex<Option<(i64, ForecastResponse)>>> = OnceLock::new();
 
 #[derive(Debug, Clone)]
@@ -74,17 +77,14 @@ fn format_idr_inline(price: f64) -> String {
     }
 }
 
-/// Menggabungkan candlestick 1 Jam resmi Indodax menjadi candlestick 4 Jam (4H) yang presisi
-/// berdasarkan bucket waktu UTC 14.400 detik (4 jam).
-fn aggregate_to_4h(candles_1h: &[CandlePoint]) -> Vec<CandlePoint> {
-    if candles_1h.is_empty() {
+/// Menggabungkan candlestick 1 Jam resmi Indodax menjadi bucket N jam (misal 4H = 14.400 dtk, 1D = 86.400 dtk).
+fn aggregate_candles(candles_1h: &[CandlePoint], bucket_secs: i64) -> Vec<CandlePoint> {
+    if candles_1h.is_empty() || bucket_secs <= 0 {
         return Vec::new();
     }
-    const FOUR_HOURS_SECS: i64 = 4 * 3600;
     let mut out: Vec<CandlePoint> = Vec::with_capacity(candles_1h.len() / 4 + 1);
-
     for c in candles_1h {
-        let bucket = (c.time / FOUR_HOURS_SECS) * FOUR_HOURS_SECS;
+        let bucket = (c.time / bucket_secs) * bucket_secs;
         if let Some(last) = out.last_mut() {
             if last.time == bucket {
                 if c.high > last.high {
@@ -110,9 +110,101 @@ fn aggregate_to_4h(candles_1h: &[CandlePoint]) -> Vec<CandlePoint> {
     out
 }
 
-/// Menyaring 430+ pasar IDR Indodax untuk memilih 7 kandidat paling likuid, spread tipis,
-/// dan tidak berada di pucuk ekstrem agar dianalisis mendalam dengan candlestick 15m + 1H + 4H.
-fn select_top_candidates(summaries: &IndodaxSummariesRaw) -> (usize, Vec<PreCandidate>) {
+/// Menjalankan Mini-Backtest 10 Hari NYATA langsung pada 240 candle 1 Jam resmi Indodax koin tersebut.
+/// Menguji apakah sinyal tren sehat (EMA 9 > EMA 21 + RSI 38–66 + bukan candle dump) dalam 10 hari terakhir
+/// benar-benar menyentuh `+tp_pct%` SEBELUM menyentuh `-sl_pct%` dalam jendela 24 jam ke depan.
+fn run_10d_backtest(candles_1h: &[CandlePoint], tp_pct: f64, sl_pct: f64) -> (u8, u8, u8) {
+    if candles_1h.len() < 55 || tp_pct <= 0.0 || sl_pct <= 0.0 {
+        return (0, 0, 0);
+    }
+
+    let ema9_pts = calculate_ema(candles_1h, 9);
+    let ema21_pts = calculate_ema(candles_1h, 21);
+    let rsi_snap = calculate_rsi_wilder(candles_1h, 14);
+    if ema9_pts.is_empty() || ema21_pts.is_empty() || rsi_snap.series.is_empty() {
+        return (0, 0, 0);
+    }
+
+    // Petakan waktu -> nilai indikator secara cepat dengan scan linear terurut
+    let mut wins: u32 = 0;
+    let mut trades: u32 = 0;
+    let mut next_allowed_idx: usize = 25;
+
+    let max_entry_idx = candles_1h.len().saturating_sub(25);
+    for i in 25..max_entry_idx {
+        if i < next_allowed_idx {
+            continue;
+        }
+        let c = &candles_1h[i];
+        if c.close <= 0.0 {
+            continue;
+        }
+
+        // Ambil nilai EMA9, EMA21, dan RSI pada timestamp candle `i`
+        let e9 = ema9_pts
+            .binary_search_by_key(&c.time, |p| p.time)
+            .ok()
+            .map(|idx| ema9_pts[idx].value);
+        let e21 = ema21_pts
+            .binary_search_by_key(&c.time, |p| p.time)
+            .ok()
+            .map(|idx| ema21_pts[idx].value);
+        let rsi_v = rsi_snap
+            .series
+            .binary_search_by_key(&c.time, |p| p.time)
+            .ok()
+            .map(|idx| rsi_snap.series[idx].value);
+
+        let (Some(e9), Some(e21), Some(rsi_v)) = (e9, e21, rsi_v) else {
+            continue;
+        };
+
+        let range = (c.high - c.low).max(1e-12);
+        let is_big_red = c.close < c.open && ((c.open - c.close) / range) > 0.60;
+
+        // Kondisi entry setup sehat yang diuji
+        if e9 > e21 && c.close >= e21 && (38.0..=66.0).contains(&rsi_v) && !is_big_red {
+            let entry = c.close;
+            let tp_target = entry * (1.0 + tp_pct / 100.0);
+            let sl_target = entry * (1.0 - sl_pct / 100.0);
+
+            let mut outcome: Option<bool> = None;
+            let lookahead_end = (i + 24).min(candles_1h.len() - 1);
+            for future in &candles_1h[(i + 1)..=lookahead_end] {
+                // Konservatif: jika dalam 1 candle menyentuh SL & TP sekaligus, anggap SL kena duluan
+                if future.low <= sl_target {
+                    outcome = Some(false);
+                    break;
+                }
+                if future.high >= tp_target {
+                    outcome = Some(true);
+                    break;
+                }
+            }
+
+            if let Some(is_win) = outcome {
+                trades += 1;
+                if is_win {
+                    wins += 1;
+                }
+                next_allowed_idx = i + 6; // jeda minimal 6 jam antar sinyal uji
+            }
+        }
+    }
+
+    if trades == 0 {
+        return (0, 0, 0);
+    }
+    let win_rate = ((wins as f64 / trades as f64) * 100.0).round().clamp(0.0, 100.0) as u8;
+    (wins.min(255) as u8, trades.min(255) as u8, win_rate)
+}
+
+/// Menyaring 430+ pasar IDR Indodax untuk memilih 10 kandidat paling sehat & beragam
+/// (prioritas kekuatan relatif vs BTC, likuiditas tinggi, spread tipis, bukan koin yang sudah terbang +20%+).
+fn select_top_candidates(
+    summaries: &IndodaxSummariesRaw,
+    btc_change_24h: f64,
+) -> (usize, Vec<PreCandidate>) {
     let mut scanned_pairs = 0usize;
     let mut pool: Vec<PreCandidate> = Vec::new();
 
@@ -129,7 +221,7 @@ fn select_top_candidates(summaries: &IndodaxSummariesRaw) -> (usize, Vec<PreCand
             continue;
         }
 
-        // Filter ketat anti-rugi: hanya koin likuid (>= Rp 750 Juta/24j) & spread <= 0,70%
+        // Likuiditas minimum Rp 750 Juta & spread maksimal 0,65%
         if ticker.vol_idr < 750_000_000.0 || !ticker.vol_idr.is_finite() {
             continue;
         }
@@ -139,7 +231,7 @@ fn select_top_candidates(summaries: &IndodaxSummariesRaw) -> (usize, Vec<PreCand
         } else {
             0.0
         };
-        if spread_pct > 0.70 {
+        if spread_pct > 0.65 {
             continue;
         }
 
@@ -154,13 +246,7 @@ fn select_top_candidates(summaries: &IndodaxSummariesRaw) -> (usize, Vec<PreCand
         }
 
         let range_24h_pct = ((high_24h - low_24h) / low_24h) * 100.0;
-        if range_24h_pct < 1.8 {
-            continue;
-        }
-
-        let pos_in_24h = safe_clamp((ticker.last - low_24h) / (high_24h - low_24h), 0.0, 1.0);
-        // Tolak koin yang sudah terlalu di pucuk 24j (> 86%) agar user tidak jadi korban FOMO
-        if pos_in_24h > 0.86 {
+        if range_24h_pct < 1.5 {
             continue;
         }
 
@@ -176,24 +262,37 @@ fn select_top_candidates(summaries: &IndodaxSummariesRaw) -> (usize, Vec<PreCand
             0.0
         };
 
-        // Skor awal seleksi (prioritas likuiditas besar + spread tipis + area pantulan sehat)
+        // Tolak koin yang sudah terbang ekstrem > +18% (jebakan FOMO)
+        if change_24h_percent > 18.0 {
+            continue;
+        }
+
+        let pos_in_24h = safe_clamp((ticker.last - low_24h) / (high_24h - low_24h), 0.0, 1.0);
+        let rel_vs_btc = change_24h_percent - btc_change_24h;
+
+        // Skor praseleksi: utamakan koin yang LEBIH KUAT dari BTC & tren sehat, BUKAN sekadar volume koin merah!
         let mut pre_score: f64 = 0.0;
-        pre_score += (ticker.vol_idr / 1_000_000_000.0).ln_1p() * 14.0;
-        if spread_pct <= 0.15 {
-            pre_score += 12.0;
-        } else if spread_pct <= 0.35 {
-            pre_score += 6.0;
+        pre_score += (ticker.vol_idr / 1_000_000_000.0).ln_1p() * 10.0;
+        pre_score += safe_clamp(rel_vs_btc, -8.0, 12.0) * 3.0;
+
+        if (0.0..=11.0).contains(&change_24h_percent) {
+            pre_score += 18.0; // Hijau sehat, bukan pisau jatuh & bukan pucuk
+        } else if (-2.0..0.0).contains(&change_24h_percent) {
+            pre_score += 4.0;
+        } else {
+            pre_score -= 14.0; // Penalti keras untuk koin yang sedang anjlok > -2%
         }
-        if (0.15..=0.58).contains(&pos_in_24h) {
-            pre_score += 14.0;
-        } else if (0.58..=0.75).contains(&pos_in_24h) {
-            pre_score += 7.0;
+
+        if spread_pct <= 0.20 {
+            pre_score += 10.0;
+        } else if spread_pct <= 0.40 {
+            pre_score += 5.0;
         }
-        if (3.0..=15.0).contains(&range_24h_pct) {
-            pre_score += 8.0;
-        }
-        if change_24h_percent > -10.0 && change_24h_percent < 14.0 {
-            pre_score += 6.0;
+
+        if (0.35..=0.78).contains(&pos_in_24h) {
+            pre_score += 10.0;
+        } else if pos_in_24h < 0.20 {
+            pre_score -= 8.0; // Jangan beri bonus untuk koin yang masih menembus dasar baru
         }
 
         let base_upper = base.to_ascii_uppercase();
@@ -223,27 +322,40 @@ fn select_top_candidates(summaries: &IndodaxSummariesRaw) -> (usize, Vec<PreCand
             .partial_cmp(&a.pre_score)
             .unwrap_or(std::cmp::Ordering::Equal)
     });
-    pool.truncate(7);
+    pool.truncate(10);
 
     (scanned_pairs, pool)
 }
 
-async fn fetch_pair_mtf(
+async fn fetch_1h_pair(
     client: &IndodaxClient,
     cand: Option<PreCandidate>,
-) -> Option<(PreCandidate, Vec<CandlePoint>, Vec<CandlePoint>)> {
+) -> Option<(PreCandidate, Vec<CandlePoint>)> {
     let c = cand?;
     let pair_upper = c.pair.to_ascii_uppercase();
-    let (res_15m, res_1h) = tokio::join!(
-        client.fetch_ohlcv(&pair_upper, "15"),
-        client.fetch_ohlcv(&pair_upper, "60"),
-    );
-    let candles_1h = res_1h.ok()?;
-    if candles_1h.len() < 35 {
+    let candles_1h = client.fetch_ohlcv(&pair_upper, "60").await.ok()?;
+    if candles_1h.len() < 40 {
         return None;
     }
+    Some((c, candles_1h))
+}
+
+async fn fetch_15m_and_depth(
+    client: &IndodaxClient,
+    pair: Option<String>,
+) -> Option<(String, Vec<CandlePoint>, f64)> {
+    let p = pair?;
+    let pair_upper = p.to_ascii_uppercase();
+    let (res_15m, res_depth) = tokio::join!(
+        client.fetch_ohlcv(&pair_upper, "15"),
+        client.fetch_depth(&p),
+    );
     let candles_15m = res_15m.unwrap_or_default();
-    Some((c, candles_15m, candles_1h))
+    let buyer_pct = res_depth
+        .ok()
+        .map(|d| analyze_orderbook(&d, 25).buyer_pressure_pct)
+        .unwrap_or(50.0);
+    Some((p, candles_15m, buyer_pct))
 }
 
 fn evaluate_market_health(
@@ -269,7 +381,7 @@ fn evaluate_market_health(
     } else {
         btc_1h_raw
     };
-    let btc_4h_vec = aggregate_to_4h(btc_1h);
+    let btc_4h_vec = aggregate_candles(btc_1h, 4 * 3600);
     let btc_4h: &[CandlePoint] = if btc_4h_vec.len() >= 15 {
         &btc_4h_vec[..btc_4h_vec.len() - 1]
     } else {
@@ -281,44 +393,52 @@ fn evaluate_market_health(
     let btc_rsi_1h = calculate_rsi_wilder(btc_1h, 14).value.unwrap_or(50.0);
 
     let btc_trend_1h = match (btc_ema9_1h, btc_ema21_1h) {
-        (Some(e9), Some(e21)) if e9 > e21 * 1.001 => "bullish".to_string(),
-        (Some(e9), Some(e21)) if e9 < e21 * 0.999 => "bearish".to_string(),
+        (Some(e9), Some(e21)) if e9 > e21 * 1.001 && btc_price_idr >= e21 => "bullish".to_string(),
+        (Some(e9), Some(e21)) if e9 < e21 * 0.999 || btc_price_idr < e21 * 0.992 => {
+            "bearish".to_string()
+        }
         _ => "neutral".to_string(),
     };
 
     let btc_ema9_4h = calculate_ema(btc_4h, 9).last().map(|p| p.value);
     let btc_ema21_4h = calculate_ema(btc_4h, 21).last().map(|p| p.value);
     let btc_trend_4h = match (btc_ema9_4h, btc_ema21_4h) {
-        (Some(e9), Some(e21)) if e9 > e21 * 1.001 => "bullish".to_string(),
-        (Some(e9), Some(e21)) if e9 < e21 * 0.999 => "bearish".to_string(),
+        (Some(e9), Some(e21)) if e9 > e21 * 1.001 && btc_price_idr >= e21 => "bullish".to_string(),
+        (Some(e9), Some(e21)) if e9 < e21 * 0.999 || btc_price_idr < e21 * 0.99 => {
+            "bearish".to_string()
+        }
         _ => "neutral".to_string(),
     };
 
-    let (regime_label, regime_tone, capital_advice, anti_loss_note) = if btc_trend_4h == "bullish"
-        && btc_trend_1h != "bearish"
-        && indodax_green_pct >= 50
-    {
+    let btc_crashing = btc_change_24h <= -2.5
+        || (btc_trend_4h == "bearish" && btc_trend_1h == "bearish")
+        || indodax_green_pct < 32;
+
+    let (regime_label, regime_tone, capital_advice, anti_loss_note) = if btc_crashing {
         (
-            "Pasar Kondusif (Tren Naik Sehat)".to_string(),
-            "bullish".to_string(),
-            "Porsi aman: 50% – 70% modal, tetap cicil via Limit Order.".to_string(),
-            "BTC/IDR 4H menguat dan mayoritas pasar IDR hijau — peluang lanjut naik hingga esok hari sangat sehat. Tetap kunci TP1 & pasang SL disiplin."
-                .to_string(),
-        )
-    } else if btc_trend_4h == "bearish" && (btc_trend_1h == "bearish" || indodax_green_pct < 35) {
-        (
-            "Waspada Tekanan Jual (Mode Bertahan)".to_string(),
+            "BAHAYA / PASAR MERAH (Mode Proteksi Modal)".to_string(),
             "bearish".to_string(),
-            "Porsi aman: Maks 20% – 30% modal saja, WAJIB antre Limit di Support.".to_string(),
-            "BTC/IDR & pasar Indodax sedang tertekan. JANGAN beli di harga berjalan (Market Buy) — hanya tunggu di harga Limit Support dan ambil TP1 cepat."
+            "SARAN UTAMA: Tahan Rupiah (0%–20% modal maks). Hanya masuk koin yang LULUS 6 GERBANG KETAT."
+                .to_string(),
+            format!(
+                "BTC/IDR sedang melemah ({:+.2}%, hanya {}% koin Indodax hijau). Sistem OTOMATIS MEMBLOKIR koin yang trennya turun (termasuk BTC) dari daftar Layak Beli agar Anda tidak rugi lagi.",
+                btc_change_24h, indodax_green_pct
+            ),
+        )
+    } else if btc_trend_4h == "bullish" && btc_trend_1h == "bullish" && indodax_green_pct >= 52 {
+        (
+            "Pasar Kondusif (Tren Naik Terkonfirmasi)".to_string(),
+            "bullish".to_string(),
+            "Porsi aman: 40% – 65% modal, tetap wajib antre Limit Order & pasang SL.".to_string(),
+            "BTC/IDR 1H & 4H kompak menguat dan mayoritas koin Indodax hijau — peluang lanjutan naik hingga esok hari sangat sehat untuk koin yang lulus 6 gerbang."
                 .to_string(),
         )
     } else {
         (
             "Pasar Selektif / Konsolidasi".to_string(),
             "neutral".to_string(),
-            "Porsi aman: 35% – 50% modal, pilih koin dengan Skor ≥ 68.".to_string(),
-            "Pasar sedang memilih arah. Koin dengan struktur Higher-Low 4H & volume meningkat berpotensi jalan duluan dalam beberapa jam hingga esok hari."
+            "Porsi aman: 25% – 40% modal, HANYA pilih koin yang lulus 6/6 Gerbang Ketat.".to_string(),
+            "Pasar belum kompak naik. Jangan asal masuk — tunggu koin dengan struktur 1H + 4H + 1D sehat & win rate backtest ≥ 55%."
                 .to_string(),
         )
     };
@@ -337,14 +457,15 @@ fn evaluate_market_health(
     }
 }
 
-/// Analisis mendalam 1 koin menggunakan 3 timeframe candle resmi Indodax (15m + 1H + 4H).
-fn analyze_candidate_mtf(
+/// Analisis 6-Gerbang Anti-Minus untuk 1 koin menggunakan candle tertutup `15m`, `1H`, `4H`, `1D`,
+/// live orderbook Indodax, dan hasil Mini-Backtest 10 hari nyata.
+fn analyze_candidate_strict(
     cand: PreCandidate,
     candles_15m_raw: &[CandlePoint],
     candles_1h_raw: &[CandlePoint],
+    buyer_pressure_pct: f64,
     market_health: &MarketHealthSummary,
 ) -> Option<ForecastCoin> {
-    // Anti-Repainting: hanya gunakan candle yang SUDAH TUTUP (closed candles) untuk analisis sinyal
     let c15: &[CandlePoint] = if candles_15m_raw.len() >= 25 {
         &candles_15m_raw[..candles_15m_raw.len() - 1]
     } else {
@@ -355,12 +476,13 @@ fn analyze_candidate_mtf(
     } else {
         candles_1h_raw
     };
-    let c4h_vec = aggregate_to_4h(c1h);
+    let c4h_vec = aggregate_candles(c1h, 4 * 3600);
     let c4h: &[CandlePoint] = if c4h_vec.len() >= 18 {
         &c4h_vec[..c4h_vec.len() - 1]
     } else {
         &c4h_vec
     };
+    let c1d_vec = aggregate_candles(candles_1h_raw, 24 * 3600);
 
     let last_price = if cand.last_price > 0.0 {
         cand.last_price
@@ -371,9 +493,20 @@ fn analyze_candidate_mtf(
         return None;
     }
 
-    // === 1. ANALISIS 15 MENIT (Timing Menit: 30–90 mnt) ===
-    let ema9_15 = calculate_ema(c15, 9).last().map(|p| p.value);
-    let ema21_15 = calculate_ema(c15, 21).last().map(|p| p.value);
+    let relative_strength_vs_btc = round2(cand.change_24h_percent - market_health.btc_change_24h);
+
+    // === 1. ANALISIS 15 MENIT (jika tersedia) ===
+    let has_15m = c15.len() >= 22;
+    let ema9_15 = if has_15m {
+        calculate_ema(c15, 9).last().map(|p| p.value)
+    } else {
+        None
+    };
+    let ema21_15 = if has_15m {
+        calculate_ema(c15, 21).last().map(|p| p.value)
+    } else {
+        None
+    };
     let rsi_15_snap = calculate_rsi_wilder(c15, 14);
     let rsi_15 = rsi_15_snap.value.unwrap_or(50.0);
     let rsi_15_up = if rsi_15_snap.series.len() >= 2 {
@@ -390,38 +523,8 @@ fn analyze_candidate_mtf(
         (Some(e9), Some(e21)) => e9 >= e21 && last_price >= e21 * 0.997,
         _ => false,
     };
-    let down_15m = match (ema9_15, ema21_15) {
-        (Some(e9), Some(e21)) => e9 < e21 && last_price < e9,
-        _ => false,
-    };
 
-    let tf15_signal = if up_15m && rsi_15 <= 68.0 {
-        TimeframeSignal {
-            label: "15 Menit".to_string(),
-            bias: "bullish".to_string(),
-            summary: format!("EMA 9>21 · RSI {:.0}{}", rsi_15, if rsi_15_up { " ↑" } else { "" }),
-        }
-    } else if rsi_15 <= 38.0 && rsi_15_up {
-        TimeframeSignal {
-            label: "15 Menit".to_string(),
-            bias: "bullish".to_string(),
-            summary: format!("Rebound RSI {:.0} ↑ · Vol {:.1}x", rsi_15, vol_15.rvol),
-        }
-    } else if down_15m {
-        TimeframeSignal {
-            label: "15 Menit".to_string(),
-            bias: "bearish".to_string(),
-            summary: format!("EMA 9<21 · RSI {:.0}", rsi_15),
-        }
-    } else {
-        TimeframeSignal {
-            label: "15 Menit".to_string(),
-            bias: "neutral".to_string(),
-            summary: format!("Konsolidasi · RSI {:.0}", rsi_15),
-        }
-    };
-
-    // === 2. ANALISIS 1 JAM (Intraday: 2–8 Jam) ===
+    // === 2. ANALISIS 1 JAM (Intraday) ===
     let ema9_1h = calculate_ema(c1h, 9).last().map(|p| p.value);
     let ema21_1h = calculate_ema(c1h, 21).last().map(|p| p.value);
     let ema50_1h = calculate_ema(c1h, 50).last().map(|p| p.value);
@@ -438,12 +541,20 @@ fn analyze_candidate_mtf(
     let (_, atr_1h_pct) = calculate_atr(c1h, 14);
     let vol_1h = calculate_volume_analysis(c1h);
 
+    let last_1h_dump = c1h
+        .last()
+        .map(|c| {
+            let range = (c.high - c.low).max(1e-12);
+            c.close < c.open && ((c.open - c.close) / range) > 0.60
+        })
+        .unwrap_or(false);
+
     let up_1h = match (ema9_1h, ema21_1h) {
-        (Some(e9), Some(e21)) => e9 >= e21,
+        (Some(e9), Some(e21)) => e9 > e21 && last_price >= e21 * 0.996,
         _ => false,
     };
     let stack_1h = match (ema9_1h, ema21_1h, ema50_1h) {
-        (Some(e9), Some(e21), Some(e50)) => e9 > e21 && e21 > e50,
+        (Some(e9), Some(e21), Some(e50)) => e9 > e21 && e21 > e50 && last_price >= e21,
         _ => false,
     };
     let macd_1h_bull = macd_1h
@@ -451,52 +562,18 @@ fn analyze_candidate_mtf(
         .map(|m| m.trend == "bullish" || m.histogram > 0.0)
         .unwrap_or(false);
     let bb_squeeze_1h = bb_1h.as_ref().map(|b| b.bandwidth_pct <= 4.2).unwrap_or(false);
-    let bb_discount_1h = bb_1h.as_ref().map(|b| b.percent_b <= 32.0).unwrap_or(false);
 
-    let tf1h_signal = if stack_1h && rsi_1h <= 68.0 {
-        TimeframeSignal {
-            label: "1 Jam".to_string(),
-            bias: "bullish".to_string(),
-            summary: format!("EMA 9>21>50 · RSI {:.0}", rsi_1h),
-        }
-    } else if up_1h && macd_1h_bull {
-        TimeframeSignal {
-            label: "1 Jam".to_string(),
-            bias: "bullish".to_string(),
-            summary: format!("MACD (+) · RSI {:.0}", rsi_1h),
-        }
-    } else if bb_discount_1h && rsi_1h <= 42.0 {
-        TimeframeSignal {
-            label: "1 Jam".to_string(),
-            bias: "bullish".to_string(),
-            summary: format!("Area Diskon BB · RSI {:.0}", rsi_1h),
-        }
-    } else if !up_1h && !macd_1h_bull {
-        TimeframeSignal {
-            label: "1 Jam".to_string(),
-            bias: "bearish".to_string(),
-            summary: format!("EMA 9<21 · RSI {:.0}", rsi_1h),
-        }
-    } else {
-        TimeframeSignal {
-            label: "1 Jam".to_string(),
-            bias: "neutral".to_string(),
-            summary: format!(
-                "{} · RSI {:.0}",
-                if bb_squeeze_1h { "BB Squeeze" } else { "Netral" },
-                rsi_1h
-            ),
-        }
-    };
-
-    // === 3. ANALISIS 4 JAM / H+1 (Swing Esok Hari: 12–24 Jam) ===
+    // === 3. ANALISIS 4 JAM & HARIAN 1D (Kunci Esok Hari H+1) ===
     let ema9_4h = calculate_ema(c4h, 9).last().map(|p| p.value);
     let ema21_4h = calculate_ema(c4h, 21).last().map(|p| p.value);
-    let rsi_4h_snap = calculate_rsi_wilder(c4h, 14);
-    let rsi_4h = rsi_4h_snap.value.unwrap_or(50.0);
+    let rsi_4h = calculate_rsi_wilder(c4h, 14).value.unwrap_or(50.0);
     let (_, atr_4h_pct) = calculate_atr(c4h, 14);
 
-    // Deteksi struktur Higher-Low 4H (ciri khas koin akumulasi siap naik keesokan hari)
+    let up_4h = match (ema9_4h, ema21_4h) {
+        (Some(e9), Some(e21)) => e9 > e21 && last_price >= e21 * 0.992,
+        _ => false,
+    };
+
     let higher_low_4h = if c4h.len() >= 14 {
         let mid = c4h.len() - 7;
         let prev_low = c4h[c4h.len() - 14..mid]
@@ -509,17 +586,37 @@ fn analyze_candidate_mtf(
             .map(|c| c.low)
             .filter(|&v| v > 0.0)
             .fold(f64::INFINITY, f64::min);
-        prev_low.is_finite() && recent_low.is_finite() && recent_low > prev_low * 1.003
+        prev_low.is_finite() && recent_low.is_finite() && recent_low > prev_low * 1.002
     } else {
         false
     };
 
-    let up_4h = match (ema9_4h, ema21_4h) {
-        (Some(e9), Some(e21)) => e9 >= e21,
-        _ => false,
-    };
+    let last_4h_green = c4h.last().map(|c| c.close > c.open).unwrap_or(false);
 
-    // Hitung Support & Resistance nyata 48 jam (1H) dan 10 hari (4H)
+    // Cek struktur Harian (1D): jangan jebol di bawah titik terendah 5 hari terakhir
+    let daily_low_5d = if c1d_vec.len() >= 5 {
+        c1d_vec[c1d_vec.len() - 5..c1d_vec.len() - 1]
+            .iter()
+            .map(|c| c.low)
+            .filter(|&v| v > 0.0)
+            .fold(f64::INFINITY, f64::min)
+    } else {
+        0.0
+    };
+    let daily_holding_support = !daily_low_5d.is_finite()
+        || daily_low_5d <= 0.0
+        || last_price >= daily_low_5d * 1.005;
+
+    let daily_green_or_pin = c1d_vec
+        .last()
+        .map(|d| {
+            let range = (d.high - d.low).max(1e-12);
+            let lower_wick = d.open.min(d.close) - d.low;
+            d.close >= d.open * 0.995 || (lower_wick / range) >= 0.40
+        })
+        .unwrap_or(true);
+
+    // Support & Resistance nyata 48 jam & 10 hari
     let window_48h = if c1h.len() > 48 {
         &c1h[c1h.len() - 48..]
     } else {
@@ -535,7 +632,6 @@ fn analyze_candidate_mtf(
     } else {
         cand.low_24h
     };
-
     let resist_48h = window_48h
         .iter()
         .map(|c| c.high)
@@ -546,7 +642,6 @@ fn analyze_candidate_mtf(
     } else {
         cand.high_24h
     };
-
     let resist_10d = c1h
         .iter()
         .map(|c| c.high)
@@ -558,182 +653,31 @@ fn analyze_candidate_mtf(
         3.5
     };
 
-    let tf4h_signal = if up_4h && higher_low_4h {
-        TimeframeSignal {
-            label: "4 Jam (H+1)".to_string(),
-            bias: "bullish".to_string(),
-            summary: format!("Higher-Low · EMA 9>21 · RSI {:.0}", rsi_4h),
-        }
-    } else if higher_low_4h || (up_4h && rsi_4h <= 66.0) {
-        TimeframeSignal {
-            label: "4 Jam (H+1)".to_string(),
-            bias: "bullish".to_string(),
-            summary: format!(
-                "{} · RSI {:.0}",
-                if higher_low_4h { "Akumulasi HL" } else { "Tren 4H Naik" },
-                rsi_4h
-            ),
-        }
-    } else if rsi_4h <= 34.0 {
-        TimeframeSignal {
-            label: "4 Jam (H+1)".to_string(),
-            bias: "neutral".to_string(),
-            summary: format!("Oversold 4H (RSI {:.0}) · Siap Rebound", rsi_4h),
-        }
+    // === 4. TENTUKAN HORIZON & TARGET TP/SL REALISTIS BERBASIS ATR ===
+    let is_short_candidate = has_15m && up_15m && vol_15.rvol >= 1.15 && cand.spread_pct <= 0.28;
+    let is_tomorrow_candidate = (up_4h || higher_low_4h) && headroom_10d_pct >= 3.2;
+
+    let (horizon_id, horizon_badge, recommended_chart_tf) = if is_tomorrow_candidate {
+        (
+            "tomorrow".to_string(),
+            "🌅 Esok Hari (12–24 Jam)".to_string(),
+            "5".to_string(),
+        )
+    } else if is_short_candidate && !stack_1h {
+        (
+            "short".to_string(),
+            "⚡ Cepat (30–90 Menit)".to_string(),
+            "3".to_string(),
+        )
     } else {
-        TimeframeSignal {
-            label: "4 Jam (H+1)".to_string(),
-            bias: "bearish".to_string(),
-            summary: format!("Tren 4H Turun · RSI {:.0}", rsi_4h),
-        }
+        (
+            "intraday".to_string(),
+            "⏱️ Intraday (2–8 Jam)".to_string(),
+            "5".to_string(),
+        )
     };
 
-    // === 4. HITUNG SKOR KHUSUS UNTUK MASING-MASING 3 HORIZON ===
-    let mut score_short: f64 = 46.0;
-    if up_15m {
-        score_short += 14.0;
-    }
-    if rsi_15 <= 44.0 && rsi_15_up {
-        score_short += 14.0;
-    } else if (44.0..=62.0).contains(&rsi_15) && up_15m {
-        score_short += 8.0;
-    } else if rsi_15 > 70.0 {
-        score_short -= 18.0;
-    }
-    if pattern_15_bias == "bullish" {
-        score_short += 10.0;
-    } else if pattern_15_bias == "bearish" {
-        score_short -= 10.0;
-    }
-    if vol_15.rvol >= 1.25 {
-        score_short += 9.0;
-    }
-    if cand.spread_pct <= 0.20 {
-        score_short += 7.0;
-    } else if cand.spread_pct > 0.45 {
-        score_short -= 10.0;
-    }
-
-    let mut score_intraday: f64 = 48.0;
-    if stack_1h {
-        score_intraday += 16.0;
-    } else if up_1h {
-        score_intraday += 9.0;
-    } else {
-        score_intraday -= 6.0;
-    }
-    if macd_1h_bull {
-        score_intraday += 10.0;
-    }
-    if bb_squeeze_1h {
-        score_intraday += 9.0;
-    } else if bb_discount_1h {
-        score_intraday += 10.0;
-    }
-    if (35.0..=62.0).contains(&rsi_1h) && rsi_1h_up {
-        score_intraday += 9.0;
-    } else if rsi_1h > 70.0 {
-        score_intraday -= 18.0;
-    }
-    if vol_1h.rvol >= 1.15 {
-        score_intraday += 7.0;
-    }
-
-    let mut score_tomorrow: f64 = 48.0;
-    if higher_low_4h {
-        score_tomorrow += 16.0;
-    }
-    if up_4h {
-        score_tomorrow += 12.0;
-    } else if rsi_4h <= 36.0 {
-        score_tomorrow += 8.0;
-    } else {
-        score_tomorrow -= 8.0;
-    }
-    if headroom_10d_pct >= 5.0 {
-        score_tomorrow += 10.0;
-    } else if headroom_10d_pct >= 2.5 {
-        score_tomorrow += 5.0;
-    }
-    if macd_1h_bull || bb_discount_1h {
-        score_tomorrow += 8.0;
-    }
-    if rsi_4h > 70.0 {
-        score_tomorrow -= 16.0;
-    }
-    if cand.volume_24h_idr >= 5_000_000_000.0 {
-        score_tomorrow += 6.0;
-    }
-
-    // Penyesuaian risiko makro BTC/IDR Indodax (Anti-Rugi)
-    let macro_adj: f64 = match market_health.regime_tone.as_str() {
-        "bullish" => 5.0,
-        "bearish" => -7.0,
-        _ => 0.0,
-    };
-    score_short += macro_adj;
-    score_intraday += macro_adj;
-    score_tomorrow += macro_adj;
-
-    // Pilih horizon alami terbaik berdasarkan bukti teknikal koin ini
-    let (horizon_id, horizon_badge, best_score, setup_type, recommended_chart_tf) =
-        if score_tomorrow >= score_intraday && score_tomorrow >= score_short {
-            let setup = if higher_low_4h && up_4h {
-                "Akumulasi Higher-Low 4H (Swing H+1)"
-            } else if rsi_4h <= 38.0 {
-                "Pantulan Area Murah 4H (Esok Hari)"
-            } else {
-                "Struktur Lanjutan Tren 4H (H+1)"
-            };
-            (
-                "tomorrow".to_string(),
-                "🌅 Esok Hari (12–24 Jam)".to_string(),
-                score_tomorrow,
-                setup.to_string(),
-                "5".to_string(),
-            )
-        } else if score_intraday >= score_short {
-            let setup = if bb_squeeze_1h {
-                "Bollinger Squeeze 1H (Siap Breakout)"
-            } else if bb_discount_1h {
-                "Pullback Diskon 1H (Pantulan Intraday)"
-            } else {
-                "Momentum Tren 1H (MACD & EMA)"
-            };
-            (
-                "intraday".to_string(),
-                "⏱️ Intraday (2–8 Jam)".to_string(),
-                score_intraday,
-                setup.to_string(),
-                "5".to_string(),
-            )
-        } else {
-            let setup = if rsi_15 <= 42.0 && rsi_15_up {
-                "Rebound Support 15m (Scalp Cepat)"
-            } else {
-                "Momentum Breakout 15m"
-            };
-            (
-                "short".to_string(),
-                "⚡ Cepat (30–90 Menit)".to_string(),
-                score_short,
-                setup.to_string(),
-                "3".to_string(),
-            )
-        };
-
-    let confidence_score = safe_clamp(best_score, 35.0, 94.0).round() as u8;
-    let verdict_label = if confidence_score >= 76 {
-        "Konfluensi Sangat Kuat".to_string()
-    } else if confidence_score >= 64 {
-        "Potensi Naik Terkonfirmasi".to_string()
-    } else {
-        "Pantau Ketat di Zona Limit".to_string()
-    };
-
-    // === 5. RENCANA ANTI-RUGI (LIMIT ENTRY, TP1, TP2, SL, INVALIDATION) ===
-    // Selalu rekomendasikan antre Limit di bawah harga live (EMA/Support) agar tidak pernah beli pucuk
-    let raw_entry = match horizon_id.as_str() {
+    let limit_entry_price = match horizon_id.as_str() {
         "short" => {
             let anchor = ema9_15.unwrap_or(last_price * 0.997);
             safe_clamp(anchor, last_price * 0.992, last_price * 0.9985)
@@ -741,29 +685,30 @@ fn analyze_candidate_mtf(
         "intraday" => {
             let anchor = ema21_1h
                 .filter(|&e| e > 0.0 && e < last_price)
-                .unwrap_or(last_price * 0.993);
-            safe_clamp(anchor, last_price * 0.985, last_price * 0.996)
+                .unwrap_or(last_price * 0.994);
+            safe_clamp(anchor, last_price * 0.986, last_price * 0.996)
         }
         _ => {
-            let support_zone = support_48h + (last_price - support_48h).max(0.0) * 0.25;
-            safe_clamp(support_zone, last_price * 0.978, last_price * 0.994)
+            let anchor = ema21_1h
+                .filter(|&e| e > 0.0 && e < last_price)
+                .unwrap_or(support_48h + (last_price - support_48h).max(0.0) * 0.35);
+            safe_clamp(anchor, last_price * 0.982, last_price * 0.995)
         }
     };
-    let limit_entry_price = raw_entry;
     let entry_discount_pct = round2(((limit_entry_price - last_price) / last_price) * 100.0);
 
-    let min_cost_cover = safe_clamp(cand.spread_pct, 0.0, 2.0) + INDODAX_ROUND_TRIP_FEE_PCT + 0.55;
+    let min_cost_cover = safe_clamp(cand.spread_pct, 0.0, 2.0) + INDODAX_ROUND_TRIP_FEE_PCT + 0.65;
 
     let (tp1_pct, tp2_pct, sl_pct, eta_label, eta_basis) = match horizon_id.as_str() {
         "short" => {
-            let atr_m = safe_clamp(atr_15m_pct, 0.25, 1.8);
-            let sl = round2(safe_clamp(atr_m * 2.1, 0.85, 1.6));
-            let tp1_lo = min_cost_cover.max(1.2);
+            let atr_m = safe_clamp(atr_15m_pct, 0.28, 1.8);
+            let sl = round2(safe_clamp(atr_m * 2.0, 0.9, 1.6));
+            let tp1_lo = min_cost_cover.max(1.3);
             let tp1_hi = (tp1_lo + 1.4).max(2.6);
-            let tp1 = round2(safe_clamp(atr_m * 3.2, tp1_lo, tp1_hi));
+            let tp1 = round2(safe_clamp(atr_m * 3.1, tp1_lo, tp1_hi));
             let tp2 = round2(safe_clamp(tp1 * 1.65, tp1 + 0.8, tp1 * 2.1));
 
-            let est_blocks = safe_clamp(tp1 / (atr_m * 0.72), 2.0, 6.0);
+            let est_blocks = safe_clamp(tp1 / (atr_m * 0.70), 2.0, 6.0);
             let min_mins = ((est_blocks * 15.0).round() as u32).clamp(25, 75);
             let max_mins = (min_mins + 30).clamp(45, 105);
             (
@@ -779,16 +724,16 @@ fn analyze_candidate_mtf(
         }
         "intraday" => {
             let atr_h = safe_clamp(atr_1h_pct, 0.45, 3.2);
-            let sl = round2(safe_clamp(atr_h * 1.9, 1.25, 2.6));
-            let tp1_lo = min_cost_cover.max(1.8);
+            let sl = round2(safe_clamp(atr_h * 1.85, 1.3, 2.5));
+            let tp1_lo = min_cost_cover.max(1.9);
             let resist_dist = if resist_48h > limit_entry_price {
                 ((resist_48h - limit_entry_price) / limit_entry_price) * 100.0 * 0.85
             } else {
                 atr_h * 3.0
             };
-            let tp1_hi = (tp1_lo + 2.6).max(4.5);
-            let tp1 = round2(safe_clamp(resist_dist.min(atr_h * 3.4), tp1_lo, tp1_hi));
-            let tp2 = round2(safe_clamp(tp1 * 1.75, tp1 + 1.2, tp1 * 2.2));
+            let tp1_hi = (tp1_lo + 2.5).max(4.4);
+            let tp1 = round2(safe_clamp(resist_dist.min(atr_h * 3.2), tp1_lo, tp1_hi));
+            let tp2 = round2(safe_clamp(tp1 * 1.7, tp1 + 1.2, tp1 * 2.2));
 
             let est_hrs = safe_clamp(tp1 / (atr_h * 0.65), 2.0, 7.0);
             let min_h = (est_hrs.floor() as u32).clamp(2, 6);
@@ -805,12 +750,12 @@ fn analyze_candidate_mtf(
             )
         }
         _ => {
-            let atr_4 = safe_clamp(atr_4h_pct, 0.9, 5.5);
-            let sl = round2(safe_clamp(atr_4 * 1.35, 1.8, 3.6));
+            let atr_4 = safe_clamp(atr_4h_pct, 0.9, 5.2);
+            let sl = round2(safe_clamp(atr_4 * 1.3, 1.8, 3.4));
             let tp1_lo = min_cost_cover.max(2.6);
-            let tp1_hi = (tp1_lo + 4.2).max(6.8);
+            let tp1_hi = (tp1_lo + 4.0).max(6.5);
             let swing_target = headroom_10d_pct * 0.68;
-            let tp1 = round2(safe_clamp(swing_target.min(atr_4 * 2.6), tp1_lo, tp1_hi));
+            let tp1 = round2(safe_clamp(swing_target.min(atr_4 * 2.5), tp1_lo, tp1_hi));
             let tp2 = round2(safe_clamp(
                 (tp1 * 1.75).min(headroom_10d_pct * 0.92).max(tp1 + 1.8),
                 tp1 + 1.5,
@@ -833,6 +778,260 @@ fn analyze_candidate_mtf(
         }
     };
 
+    // === 5. JALANKAN MINI-BACKTEST 10 HARI NYATA PADA CANDLE 1H INDODAX ===
+    let (backtest_wins, backtest_trades, backtest_win_rate) =
+        run_10d_backtest(candles_1h_raw, tp1_pct, sl_pct);
+
+    // === 6. EVALUASI 6 GERBANG KETAT ANTI-MINUS ===
+    let mut gates_passed: u8 = 0;
+    let mut failed_gates: Vec<String> = Vec::new();
+
+    // Gerbang 1: Anti Pisau Jatuh & Anti Beli Pucuk
+    let gate1_ok = cand.change_24h_percent >= -2.0
+        && cand.change_24h_percent <= 14.0
+        && !last_1h_dump
+        && rsi_1h <= 68.0;
+    if gate1_ok {
+        gates_passed += 1;
+    } else if cand.change_24h_percent < -2.0 {
+        failed_gates.push(format!(
+            "Gerbang 1 GAGAL: Sedang turun {:+.2}% dalam 24 jam (risiko menangkap pisau jatuh).",
+            cand.change_24h_percent
+        ));
+    } else if last_1h_dump {
+        failed_gates.push("Gerbang 1 GAGAL: Candle 1 Jam terakhir merah penuh (tekanan jual aktif).".to_string());
+    } else {
+        failed_gates.push(format!(
+            "Gerbang 1 GAGAL: Harga sudah terlalu tinggi/overbought (24j {:+.1}%, RSI 1H {:.0}).",
+            cand.change_24h_percent, rsi_1h
+        ));
+    }
+
+    // Gerbang 2: Tren 1 Jam Sehat (EMA 9 > EMA 21 + MACD/RSI Mendukung)
+    let gate2_ok = up_1h && (38.0..=67.0).contains(&rsi_1h) && (macd_1h_bull || rsi_1h_up);
+    if gate2_ok {
+        gates_passed += 1;
+    } else {
+        failed_gates.push(format!(
+            "Gerbang 2 GAGAL: Tren 1 Jam belum naik terkonfirmasi (EMA 9/21 atau MACD 1H belum bullish, RSI {:.0}).",
+            rsi_1h
+        ));
+    }
+
+    // Gerbang 3: Struktur 4 Jam & Harian 1D Kuat (Syarat Wajib untuk Esok Hari H+1)
+    let gate3_ok = (up_4h || (higher_low_4h && last_4h_green))
+        && daily_holding_support
+        && daily_green_or_pin
+        && rsi_4h <= 67.0;
+    if gate3_ok {
+        gates_passed += 1;
+    } else {
+        failed_gates.push(format!(
+            "Gerbang 3 GAGAL: Struktur 4 Jam / Harian (1D) belum konfirmasi naik (RSI 4H {:.0}, belum ada Higher-Low / penahanan support).",
+            rsi_4h
+        ));
+    }
+
+    // Gerbang 4: Proteksi Leader BTC/IDR (Anti-Crash Guard)
+    let btc_is_red_crash = market_health.regime_tone == "bearish";
+    let gate4_ok = if cand.pair == "btcidr" {
+        !btc_is_red_crash && up_4h && up_1h
+    } else if btc_is_red_crash {
+        // Saat BTC jatuh, altcoin HANYA boleh lulus jika benar-benar tahan banting & hijau
+        relative_strength_vs_btc >= 3.0 && cand.change_24h_percent >= 0.0
+    } else {
+        relative_strength_vs_btc >= -1.5
+    };
+    if gate4_ok {
+        gates_passed += 1;
+    } else if cand.pair == "btcidr" {
+        failed_gates.push(format!(
+            "Gerbang 4 GAGAL: BTC/IDR sedang melemah ({:+.2}% / tren 4H turun) — DILARANG beli BTC sebelum tren 4H balik naik!",
+            market_health.btc_change_24h
+        ));
+    } else {
+        failed_gates.push(format!(
+            "Gerbang 4 GAGAL: Pasar BTC sedang merah ({:+.2}%) dan koin ini belum cukup kuat melawan arus (RS vs BTC {:+.2}%).",
+            market_health.btc_change_24h, relative_strength_vs_btc
+        ));
+    }
+
+    // Gerbang 5: Validasi Orderbook Live & Spread Indodax
+    let gate5_ok = cand.spread_pct <= 0.45 && buyer_pressure_pct >= 46.0;
+    if gate5_ok {
+        gates_passed += 1;
+    } else {
+        failed_gates.push(format!(
+            "Gerbang 5 GAGAL: Tekanan jual orderbook terlalu tebal ({:.0}% Bid) atau spread lebar ({:.2}%).",
+            buyer_pressure_pct, cand.spread_pct
+        ));
+    }
+
+    // Gerbang 6: Bukti Backtest 10 Hari Nyata Indodax (Minimal Win Rate >= 55% jika ada >= 3 sinyal uji)
+    let gate6_ok = backtest_trades < 3 || backtest_win_rate >= 55;
+    if gate6_ok {
+        gates_passed += 1;
+    } else {
+        failed_gates.push(format!(
+            "Gerbang 6 GAGAL: Backtest 10 hari koin ini hanya menang {}/{} ({}% < 55%) — terlalu sering kena Stop Loss.",
+            backtest_wins, backtest_trades, backtest_win_rate
+        ));
+    }
+
+    // === 7. HITUNG SKOR KONFLUENSI JUJUR (0–100) & STATUS KEPUTUSAN TEGAS ===
+    let mut score: f64 = 28.0 + (gates_passed as f64) * 9.5;
+    if stack_1h {
+        score += 6.0;
+    }
+    if higher_low_4h && up_4h {
+        score += 6.0;
+    }
+    if up_15m && pattern_15_bias == "bullish" {
+        score += 4.0;
+    }
+    if vol_1h.rvol >= 1.2 {
+        score += 4.0;
+    }
+    if backtest_trades >= 3 && backtest_win_rate >= 65 {
+        score += 5.0;
+    }
+    if buyer_pressure_pct >= 55.0 {
+        score += 4.0;
+    }
+    if cand.change_24h_percent <= -3.0 {
+        score -= 18.0;
+    }
+    if !up_1h && !up_4h {
+        score -= 12.0;
+    }
+
+    let confidence_score = safe_clamp(score, 12.0, 95.0).round() as u8;
+
+    let (action_status, verdict_label, setup_type) = if gates_passed == 6 && confidence_score >= 70
+    {
+        let setup = if higher_low_4h && up_4h {
+            "Akumulasi Higher-Low 4H (Lulus 6/6 Gerbang)".to_string()
+        } else if bb_squeeze_1h && up_1h {
+            "Bollinger Squeeze Breakout 1H (Lulus 6/6)".to_string()
+        } else if relative_strength_vs_btc >= 3.0 {
+            "Relatif Kuat Melawan BTC (Lulus 6/6)".to_string()
+        } else {
+            "Tren Multi-Timeframe Terkonfirmasi (6/6)".to_string()
+        };
+        (
+            "buy".to_string(),
+            "LAYAK BELI TERKONFIRMASI".to_string(),
+            setup,
+        )
+    } else if gates_passed >= 4 && cand.change_24h_percent >= -2.5 {
+        (
+            "wait".to_string(),
+            "TUNGGU KONFIRMASI — JANGAN BELI DULU".to_string(),
+            format!("Pantau Ketat ({}/6 Gerbang Lulus)", gates_passed),
+        )
+    } else {
+        (
+            "avoid".to_string(),
+            "JANGAN BELI — TREN TURUN / RAWAN MINUS".to_string(),
+            format!("Ditolak Sistem ({}/6 Gerbang)", gates_passed),
+        )
+    };
+
+    // Syarat harga breakout / konfirmasi spesifik yang wajib ditunggu jika belum lulus 6/6
+    let breakout_level = ema21_4h
+        .into_iter()
+        .chain(ema21_1h)
+        .filter(|&v| v > last_price)
+        .fold(last_price * 1.015, f64::max);
+
+    let trigger_condition = if action_status == "buy" {
+        format!(
+            "SYARAT TERPENUHI (6/6): Pasang antrean Limit Beli di {} (bukan Market Buy) & langsung pasang TP 1 + SL wajib.",
+            format_idr_inline(limit_entry_price)
+        )
+    } else {
+        format!(
+            "JANGAN BELI SEKARANG. Baru boleh evaluasi ulang jika candle 1H/4H tutup kuat di atas {} dan BTC/IDR berhenti turun.",
+            format_idr_inline(breakout_level)
+        )
+    };
+
+    // Matriks 4 Timeframe Nyata Indodax (15m / 1H / 4H / 1D)
+    let tf15_signal = if has_15m {
+        TimeframeSignal {
+            label: "15 Menit".to_string(),
+            bias: if up_15m {
+                "bullish".to_string()
+            } else if rsi_15 <= 38.0 && rsi_15_up {
+                "neutral".to_string()
+            } else {
+                "bearish".to_string()
+            },
+            summary: format!(
+                "{} · RSI {:.0} ({})",
+                if up_15m { "EMA 9>21" } else { "EMA 9<21" },
+                rsi_15,
+                pattern_15
+            ),
+        }
+    } else {
+        TimeframeSignal {
+            label: "Harian (1D)".to_string(),
+            bias: if daily_holding_support && daily_green_or_pin {
+                "bullish".to_string()
+            } else {
+                "bearish".to_string()
+            },
+            summary: if daily_holding_support && daily_green_or_pin {
+                "Tahan Support 5H · Hijau".to_string()
+            } else {
+                "Tekanan Turun Harian".to_string()
+            },
+        }
+    };
+
+    let tf1h_signal = TimeframeSignal {
+        label: "1 Jam".to_string(),
+        bias: if up_1h && macd_1h_bull {
+            "bullish".to_string()
+        } else if !up_1h {
+            "bearish".to_string()
+        } else {
+            "neutral".to_string()
+        },
+        summary: format!(
+            "{} · RSI {:.0}",
+            if stack_1h {
+                "EMA 9>21>50"
+            } else if up_1h {
+                "EMA 9>21"
+            } else {
+                "EMA 9<21"
+            },
+            rsi_1h
+        ),
+    };
+
+    let tf4h_signal = TimeframeSignal {
+        label: "4 Jam (H+1)".to_string(),
+        bias: if up_4h || (higher_low_4h && last_4h_green) {
+            "bullish".to_string()
+        } else {
+            "bearish".to_string()
+        },
+        summary: format!(
+            "{} · RSI {:.0}",
+            if up_4h && higher_low_4h {
+                "Higher-Low ↑"
+            } else if up_4h {
+                "EMA 9>21"
+            } else {
+                "Tren 4H Turun"
+            },
+            rsi_4h
+        ),
+    };
+
     let tp1_price = limit_entry_price * (1.0 + tp1_pct / 100.0);
     let tp2_price = limit_entry_price * (1.0 + tp2_pct / 100.0);
     let sl_price = limit_entry_price * (1.0 - sl_pct / 100.0);
@@ -840,81 +1039,63 @@ fn analyze_candidate_mtf(
     let tp2_net_pct = round2(tp2_pct - INDODAX_ROUND_TRIP_FEE_PCT);
     let risk_reward = round2(tp1_pct / sl_pct.max(0.2));
 
-    let invalidation_rule = match horizon_id.as_str() {
-        "short" => format!(
-            "BATAL jika candle 15m tutup di bawah {} — jangan ditahan, disiplin Cut Loss di {}.",
-            format_idr_inline(sl_price),
-            format_idr_inline(sl_price)
-        ),
-        "intraday" => format!(
-            "BATAL jika candle 1 Jam tutup di bawah Support {} — segera Cut Loss agar kerugian terkunci kecil.",
-            format_idr_inline(sl_price)
-        ),
-        _ => format!(
-            "BATAL jika candle 4 Jam tutup di bawah {} (struktur Higher-Low patah) — keluar disiplin di {}.",
-            format_idr_inline(sl_price),
-            format_idr_inline(sl_price)
-        ),
-    };
+    let invalidation_rule = format!(
+        "BATAL jika candle {} tutup di bawah {} — segera Cut Loss disiplin agar kerugian tidak membesar.",
+        if horizon_id == "tomorrow" { "4 Jam" } else { "1 Jam" },
+        format_idr_inline(sl_price)
+    );
 
-    // Kumpulkan bukti teknikal riil yang mudah dibaca pemula
     let mut reasons: Vec<String> = Vec::with_capacity(4);
-    if higher_low_4h {
-        reasons.push("Struktur 4H membentuk Higher-Low (dasar harga makin tinggi) — sinyal kuat akumulasi menuju esok hari.".to_string());
-    }
-    if stack_1h {
+    if relative_strength_vs_btc >= 2.0 {
         reasons.push(format!(
-            "Tren 1 Jam sangat sehat (EMA 9 > EMA 21 > EMA 50) dengan RSI {:.1} yang belum jenuh beli.",
-            rsi_1h
-        ));
-    } else if macd_1h_bull {
-        reasons.push(format!(
-            "MACD 1 Jam positif (+) & RSI 1H di {:.1} — dorongan pembeli aktif menopang kenaikan.",
-            rsi_1h
-        ));
-    } else if bb_squeeze_1h {
-        reasons.push("Bollinger Bands 1 Jam menyempit (Squeeze) — energi harga terkumpul siap bergerak tajam.".to_string());
-    } else if bb_discount_1h {
-        reasons.push(format!(
-            "Harga berada di area bawah Bollinger 1H (diskon) dengan RSI {:.1} — rasio untung vs rugi jauh lebih aman.",
-            rsi_1h
+            "Lebih kuat {:+.2}% dibanding BTC/IDR hari ini — minat beli nyata di pasar Indodax.",
+            relative_strength_vs_btc
         ));
     }
-    if up_15m || (rsi_15 <= 42.0 && rsi_15_up) {
+    if up_4h || higher_low_4h {
         reasons.push(format!(
-            "Konfirmasi 15 Menit mendukung ({} · RSI {:.1}) dengan pola {}.",
-            if up_15m { "EMA 9 > EMA 21" } else { "RSI mulai melengkung naik" },
-            rsi_15,
-            pattern_15
-        ));
-    }
-    if reasons.len() < 3 {
-        reasons.push(format!(
-            "Likuiditas Indodax tinggi dengan spread tipis {:.2}% & masih punya ruang +{:.1}% menuju Resistance 10 hari ({}).",
-            cand.spread_pct,
+            "Struktur 4 Jam mendukung esok hari ({}) dengan ruang +{:.1}% menuju Resistance 10 hari ({}).",
+            if higher_low_4h { "Higher-Low" } else { "EMA 9 > EMA 21" },
             headroom_10d_pct,
             format_idr_inline(resist_10d)
         ));
     }
+    if up_1h {
+        reasons.push(format!(
+            "Tren 1 Jam sehat (EMA 9 > EMA 21, RSI {:.1}, MACD {}).",
+            rsi_1h,
+            if macd_1h_bull { "Positif" } else { "Netral" }
+        ));
+    }
+    if backtest_trades >= 2 {
+        reasons.push(format!(
+            "Uji historis 10 hari terakhir di Indodax: {}/{} setup tembus TP1 duluan (Win Rate {}%).",
+            backtest_wins, backtest_trades, backtest_win_rate
+        ));
+    }
+    if reasons.is_empty() {
+        reasons.push(format!(
+            "Likuiditas tinggi (Vol Rp {:.1} M · Spread {:.2}%), namun konfirmasi teknikal belum terpenuhi.",
+            cand.volume_24h_idr / 1_000_000_000.0,
+            cand.spread_pct
+        ));
+    }
     reasons.truncate(3);
 
-    let risk_warning = if market_health.regime_tone == "bearish" {
-        "BTC/IDR 4H masih lemah — gunakan maks 25–30% modal & wajib tunggu harga turun menjemput Limit Order.".to_string()
-    } else if !up_4h {
-        "Tren 4H belum sepenuhnya balik naik — amankan minimal 60% posisi saat TP 1 tercapai, jangan serakah.".to_string()
-    } else if cand.spread_pct > 0.35 {
-        format!(
-            "Spread Indodax {:.2}% — WAJIB pasang Limit Order (Maker), hindari Market Buy agar tidak langsung minus.",
-            cand.spread_pct
-        )
+    let risk_warning = if action_status != "buy" {
+        failed_gates
+            .first()
+            .cloned()
+            .unwrap_or_else(|| "Konfirmasi multi-timeframe belum lengkap — tahan saldo Rupiah Anda.".to_string())
+    } else if market_health.regime_tone == "bearish" {
+        "Pasar BTC masih merah — gunakan maks 20% modal saja, wajib Limit Order & jual 70% di TP 1!".to_string()
     } else {
         format!(
-            "Waspadai aksi profit taking di area Resistance {} — jual bertahap di TP 1 lalu geser SL ke harga impas (BEP).",
+            "Waspadai Resistance {} — amankan profit bertahap di TP 1 lalu geser SL ke harga impas (BEP).",
             format_idr_inline(resist_48h)
         )
     };
 
-    // Sparkline riil dari 24 harga tutup candle 1 Jam terakhir Indodax
     let sparkline: Vec<f64> = if candles_1h_raw.len() > 24 {
         candles_1h_raw[candles_1h_raw.len() - 24..]
             .iter()
@@ -929,6 +1110,11 @@ fn analyze_candidate_mtf(
         symbol: cand.symbol,
         base_asset: cand.base_asset,
         name: cand.name,
+        action_status,
+        gates_passed,
+        gates_total: 6,
+        failed_gates,
+        trigger_condition,
         horizon_id,
         horizon_badge,
         eta_label,
@@ -938,8 +1124,13 @@ fn analyze_candidate_mtf(
         setup_type,
         last_price,
         change_24h_percent: cand.change_24h_percent,
+        relative_strength_vs_btc,
         volume_24h_idr: cand.volume_24h_idr,
         spread_pct: cand.spread_pct,
+        buyer_pressure_pct: round2(buyer_pressure_pct),
+        backtest_win_rate,
+        backtest_wins,
+        backtest_trades,
         limit_entry_price,
         entry_discount_pct,
         tp1_price,
@@ -960,8 +1151,11 @@ fn analyze_candidate_mtf(
     })
 }
 
-/// Orkestrator utama `GET /api/forecast` — memindai 430+ pasar Indodax lalu menganalisis mendalam
-/// 7 kandidat terbaik + BTC/IDR dengan data candlestick resmi 15m, 1H, dan 4H.
+/// Orkestrator utama `GET /api/forecast`:
+/// 1. Tarik `/api/summaries` -> seleksi 10 koin paling kuat & likuid (prioritas RS vs BTC).
+/// 2. Tarik 240 candle 1H resmi Indodax untuk BTC + 10 kandidat (2 batch paralel sopan).
+/// 3. Tarik 15m + Orderbook Live `/api/depth/{pair}` untuk 4 kandidat teratas.
+/// 4. Jalankan 6 Gerbang Anti-Minus + Mini-Backtest 10 Hari -> pisahkan tegas `actionable_buys` vs `watchlist_wait`.
 pub async fn build_forecast_response() -> Result<ForecastResponse, ClientError> {
     let now = IndodaxClient::now_unix_secs();
     if let Ok(guard) = FORECAST_CACHE.get_or_init(|| Mutex::new(None)).lock() {
@@ -974,8 +1168,24 @@ pub async fn build_forecast_response() -> Result<ForecastResponse, ClientError> 
 
     let client = IndodaxClient::new()?;
     let summaries = client.fetch_summaries().await?;
-    let (scanned_pairs, top_pool) = select_top_candidates(&summaries);
 
+    let btc_last = summaries
+        .tickers
+        .get("btc_idr")
+        .map(|t| t.last)
+        .unwrap_or(0.0);
+    let btc_p24 = summaries
+        .prices_24h
+        .get("btcidr")
+        .map(parse_value_to_f64)
+        .unwrap_or(0.0);
+    let btc_change_24h = if btc_p24 > 0.0 && btc_last > 0.0 {
+        round2(((btc_last - btc_p24) / btc_p24) * 100.0)
+    } else {
+        0.0
+    };
+
+    let (scanned_pairs, top_pool) = select_top_candidates(&summaries, btc_change_24h);
     let mut iter = top_pool.into_iter();
     let c0 = iter.next();
     let c1 = iter.next();
@@ -984,52 +1194,125 @@ pub async fn build_forecast_response() -> Result<ForecastResponse, ClientError> 
     let c4 = iter.next();
     let c5 = iter.next();
     let c6 = iter.next();
+    let c7 = iter.next();
+    let c8 = iter.next();
+    let c9 = iter.next();
 
-    // Batch 1: BTC/IDR 1H + 3 kandidat pertama (maks 7 koneksi paralel -> ramah rate-limit Indodax)
-    let (btc_1h_res, r0, r1, r2) = tokio::join!(
+    // Batch 1 (6 request): BTC 1H + 5 kandidat pertama
+    let (btc_1h_res, r0, r1, r2, r3, r4) = tokio::join!(
         client.fetch_ohlcv("BTCIDR", "60"),
-        fetch_pair_mtf(&client, c0),
-        fetch_pair_mtf(&client, c1),
-        fetch_pair_mtf(&client, c2),
+        fetch_1h_pair(&client, c0),
+        fetch_1h_pair(&client, c1),
+        fetch_1h_pair(&client, c2),
+        fetch_1h_pair(&client, c3),
+        fetch_1h_pair(&client, c4),
     );
 
-    // Batch 2: 4 kandidat berikutnya (maks 8 koneksi paralel)
-    let (r3, r4, r5, r6) = tokio::join!(
-        fetch_pair_mtf(&client, c3),
-        fetch_pair_mtf(&client, c4),
-        fetch_pair_mtf(&client, c5),
-        fetch_pair_mtf(&client, c6),
+    // Batch 2 (5 request): 5 kandidat berikutnya
+    let (r5, r6, r7, r8, r9) = tokio::join!(
+        fetch_1h_pair(&client, c5),
+        fetch_1h_pair(&client, c6),
+        fetch_1h_pair(&client, c7),
+        fetch_1h_pair(&client, c8),
+        fetch_1h_pair(&client, c9),
     );
 
     let btc_1h = btc_1h_res.unwrap_or_default();
     let market_health = evaluate_market_health(&summaries, &btc_1h);
 
-    let mut candidates: Vec<ForecastCoin> = Vec::new();
-    let mut deep_analyzed_pairs = 0usize;
+    let mut stage1: Vec<(PreCandidate, Vec<CandlePoint>)> = [r0, r1, r2, r3, r4, r5, r6, r7, r8, r9]
+        .into_iter()
+        .flatten()
+        .collect();
 
-    for item in [r0, r1, r2, r3, r4, r5, r6].into_iter().flatten() {
-        deep_analyzed_pairs += 1;
-        let (cand, candles_15m, candles_1h) = item;
-        if let Some(analyzed) =
-            analyze_candidate_mtf(cand, &candles_15m, &candles_1h, &market_health)
-        {
-            candidates.push(analyzed);
+    // Pastikan BTC/IDR ikut dinilai secara transparan di daftar pantauan (bila belum ada di pool)
+    if !stage1.iter().any(|(c, _)| c.pair == "btcidr") && btc_1h.len() >= 40 {
+        if let Some(btc_t) = summaries.tickers.get("btc_idr") {
+            let btc_spread = if btc_t.buy > 0.0 && btc_t.sell > btc_t.buy && btc_t.last > 0.0 {
+                round2(((btc_t.sell - btc_t.buy) / btc_t.last) * 100.0)
+            } else {
+                0.08
+            };
+            stage1.push((
+                PreCandidate {
+                    pair: "btcidr".to_string(),
+                    symbol: "BTC/IDR".to_string(),
+                    base_asset: "BTC".to_string(),
+                    name: "Bitcoin".to_string(),
+                    last_price: btc_t.last,
+                    high_24h: btc_t.high.max(btc_t.last),
+                    low_24h: btc_t.low.min(btc_t.last),
+                    volume_24h_idr: btc_t.vol_idr,
+                    spread_pct: btc_spread,
+                    change_24h_percent: btc_change_24h,
+                    pre_score: 0.0,
+                },
+                btc_1h.clone(),
+            ));
         }
     }
 
-    candidates.sort_by(|a, b| {
-        b.confidence_score
-            .cmp(&a.confidence_score)
+    // Batch 3: Tarik 15m + Orderbook Live (/api/depth) untuk 4 kandidat teratas (maks 8 request)
+    let p0 = stage1.first().map(|(c, _)| c.pair.clone());
+    let p1 = stage1.get(1).map(|(c, _)| c.pair.clone());
+    let p2 = stage1.get(2).map(|(c, _)| c.pair.clone());
+    let p3 = stage1.get(3).map(|(c, _)| c.pair.clone());
+
+    let (d0, d1, d2, d3) = tokio::join!(
+        fetch_15m_and_depth(&client, p0),
+        fetch_15m_and_depth(&client, p1),
+        fetch_15m_and_depth(&client, p2),
+        fetch_15m_and_depth(&client, p3),
+    );
+
+    let extra_data: Vec<(String, Vec<CandlePoint>, f64)> = [d0, d1, d2, d3]
+        .into_iter()
+        .flatten()
+        .collect();
+
+    let deep_analyzed_pairs = stage1.len();
+    let mut actionable_buys: Vec<ForecastCoin> = Vec::new();
+    let mut watchlist_wait: Vec<ForecastCoin> = Vec::new();
+
+    for (cand, candles_1h) in stage1 {
+        let extra = extra_data.iter().find(|(p, _, _)| p == &cand.pair);
+        let candles_15m: &[CandlePoint] = extra.map(|(_, c15, _)| c15.as_slice()).unwrap_or(&[]);
+        let buyer_pct = extra.map(|(_, _, b)| *b).unwrap_or(50.0);
+
+        if let Some(analyzed) =
+            analyze_candidate_strict(cand, candles_15m, &candles_1h, buyer_pct, &market_health)
+        {
+            if analyzed.action_status == "buy" {
+                actionable_buys.push(analyzed);
+            } else {
+                watchlist_wait.push(analyzed);
+            }
+        }
+    }
+
+    let sort_fn = |a: &ForecastCoin, b: &ForecastCoin| {
+        b.gates_passed
+            .cmp(&a.gates_passed)
+            .then_with(|| b.confidence_score.cmp(&a.confidence_score))
             .then_with(|| {
-                b.volume_24h_idr
-                    .partial_cmp(&a.volume_24h_idr)
+                b.relative_strength_vs_btc
+                    .partial_cmp(&a.relative_strength_vs_btc)
                     .unwrap_or(std::cmp::Ordering::Equal)
             })
-    });
+    };
+
+    actionable_buys.sort_by(sort_fn);
+    watchlist_wait.sort_by(sort_fn);
+    watchlist_wait.truncate(6);
+
+    let mut candidates = actionable_buys.clone();
+    candidates.extend(watchlist_wait.clone());
 
     let updated_at = IndodaxClient::now_unix_secs();
     let response = ForecastResponse {
         market_health,
+        actionable_buys,
+        watchlist_wait,
         candidates,
         scanned_pairs,
         deep_analyzed_pairs,

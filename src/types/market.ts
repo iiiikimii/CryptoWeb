@@ -311,11 +311,18 @@ export interface MarketHealthSummary {
   antiLossNote: string;
 }
 
+export type ForecastActionStatus = 'buy' | 'wait' | 'avoid';
+
 export interface ForecastCoin {
   pair: string;
   symbol: string;
   baseAsset: string;
   name: string;
+  actionStatus: ForecastActionStatus;
+  gatesPassed: number;
+  gatesTotal: number;
+  failedGates: string[];
+  triggerCondition: string;
   horizonId: ForecastHorizonId;
   horizonBadge: string;
   etaLabel: string;
@@ -325,8 +332,13 @@ export interface ForecastCoin {
   setupType: string;
   lastPrice: number;
   change24hPercent: number;
+  relativeStrengthVsBtc: number;
   volume24hIdr: number;
   spreadPct: number;
+  buyerPressurePct: number;
+  backtestWinRate: number;
+  backtestWins: number;
+  backtestTrades: number;
   limitEntryPrice: number;
   entryDiscountPct: number;
   tp1Price: number;
@@ -348,6 +360,8 @@ export interface ForecastCoin {
 
 export interface ForecastResponse {
   marketHealth: MarketHealthSummary;
+  actionableBuys: ForecastCoin[];
+  watchlistWait: ForecastCoin[];
   candidates: ForecastCoin[];
   scannedPairs: number;
   deepAnalyzedPairs: number;

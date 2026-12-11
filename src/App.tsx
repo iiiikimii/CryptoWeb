@@ -205,20 +205,18 @@ export const App: React.FC = () => {
             <button
               type="button"
               onClick={() => setMainView('studio')}
-              className={`inline-flex items-center gap-2 px-3.5 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all ${
-                mainView === 'studio'
+              className={`inline-flex items-center gap-2 px-3.5 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all ${mainView === 'studio'
                   ? 'bg-white text-zinc-950 shadow-sm'
                   : 'text-zinc-400 hover:text-white'
-              }`}
+                }`}
             >
               <BarChart3 className="w-4 h-4" />
               <span>Chart &amp; Analisis</span>
               <span
-                className={`text-[11px] font-mono px-1.5 py-0.5 rounded-md ${
-                  mainView === 'studio'
+                className={`text-[11px] font-mono px-1.5 py-0.5 rounded-md ${mainView === 'studio'
                     ? 'bg-zinc-900/10 text-zinc-900'
                     : 'bg-white/[0.06] text-zinc-300'
-                }`}
+                  }`}
               >
                 {activeCoin.baseAsset}
               </span>
@@ -227,23 +225,21 @@ export const App: React.FC = () => {
             <button
               type="button"
               onClick={() => setMainView('picks')}
-              className={`inline-flex items-center gap-2 px-3.5 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all ${
-                mainView === 'picks'
+              className={`inline-flex items-center gap-2 px-3.5 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all ${mainView === 'picks'
                   ? 'bg-white text-zinc-950 shadow-sm'
                   : 'text-zinc-400 hover:text-white'
-              }`}
+                }`}
             >
               <Target className="w-4 h-4" />
               <span>Proyeksi &amp; Saran Buy</span>
-              {(forecast?.candidates.length ?? dailyPicks.length) > 0 && (
+              {(forecast ? forecast.actionableBuys.length : dailyPicks.length) > 0 && (
                 <span
-                  className={`text-[11px] font-mono px-1.5 py-0.5 rounded-md ${
-                    mainView === 'picks'
+                  className={`text-[11px] font-mono px-1.5 py-0.5 rounded-md ${mainView === 'picks'
                       ? 'bg-emerald-600 text-white'
                       : 'bg-emerald-500/15 text-emerald-400'
-                  }`}
+                    }`}
                 >
-                  {forecast?.candidates.length || dailyPicks.length}
+                  {forecast ? forecast.actionableBuys.length : dailyPicks.length}
                 </span>
               )}
             </button>
@@ -251,21 +247,19 @@ export const App: React.FC = () => {
             <button
               type="button"
               onClick={() => setMainView('news')}
-              className={`inline-flex items-center gap-2 px-3.5 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all ${
-                mainView === 'news'
+              className={`inline-flex items-center gap-2 px-3.5 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all ${mainView === 'news'
                   ? 'bg-white text-zinc-950 shadow-sm'
                   : 'text-zinc-400 hover:text-white'
-              }`}
+                }`}
             >
               <Newspaper className="w-4 h-4" />
               <span>Berita &amp; Sesi Pasar</span>
               {newsCallsCount > 0 && (
                 <span
-                  className={`text-[11px] font-mono px-1.5 py-0.5 rounded-md ${
-                    mainView === 'news'
+                  className={`text-[11px] font-mono px-1.5 py-0.5 rounded-md ${mainView === 'news'
                       ? 'bg-sky-600 text-white'
                       : 'bg-sky-500/15 text-sky-300'
-                  }`}
+                    }`}
                 >
                   {newsCallsCount} Call
                 </span>
@@ -275,21 +269,19 @@ export const App: React.FC = () => {
             <button
               type="button"
               onClick={() => setMainView('markets')}
-              className={`inline-flex items-center gap-2 px-3.5 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all ${
-                mainView === 'markets'
+              className={`inline-flex items-center gap-2 px-3.5 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all ${mainView === 'markets'
                   ? 'bg-white text-zinc-950 shadow-sm'
                   : 'text-zinc-400 hover:text-white'
-              }`}
+                }`}
             >
               <Globe2 className="w-4 h-4" />
               <span>Semua Koin</span>
               {totalCoins > 0 && (
                 <span
-                  className={`text-[11px] font-mono px-1.5 py-0.5 rounded-md ${
-                    mainView === 'markets'
+                  className={`text-[11px] font-mono px-1.5 py-0.5 rounded-md ${mainView === 'markets'
                       ? 'bg-zinc-900/10 text-zinc-900'
                       : 'bg-white/[0.06] text-zinc-300'
-                  }`}
+                    }`}
                 >
                   {totalCoins}
                 </span>
@@ -360,22 +352,20 @@ export const App: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => setExecTab('calculator')}
-                      className={`py-2 px-3 rounded-xl text-xs font-semibold transition-colors ${
-                        execTab === 'calculator'
+                      className={`py-2 px-3 rounded-xl text-xs font-semibold transition-colors ${execTab === 'calculator'
                           ? 'bg-white text-zinc-950'
                           : 'text-zinc-400 hover:text-white'
-                      }`}
+                        }`}
                     >
                       Kalkulator Scalping
                     </button>
                     <button
                       type="button"
                       onClick={() => setExecTab('paper')}
-                      className={`py-2 px-3 rounded-xl text-xs font-semibold transition-colors inline-flex items-center justify-center gap-1.5 ${
-                        execTab === 'paper'
+                      className={`py-2 px-3 rounded-xl text-xs font-semibold transition-colors inline-flex items-center justify-center gap-1.5 ${execTab === 'paper'
                           ? 'bg-white text-zinc-950'
                           : 'text-zinc-400 hover:text-white'
-                      }`}
+                        }`}
                     >
                       <span>Paper Trading</span>
                       {hasOpenPaperPosition && (
@@ -492,9 +482,8 @@ export const App: React.FC = () => {
               setMainView('studio');
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
-            className={`flex flex-col items-center justify-center gap-1 py-1.5 rounded-xl text-[11px] font-semibold transition-colors ${
-              mainView === 'studio' ? 'text-emerald-400' : 'text-zinc-400'
-            }`}
+            className={`flex flex-col items-center justify-center gap-1 py-1.5 rounded-xl text-[11px] font-semibold transition-colors ${mainView === 'studio' ? 'text-emerald-400' : 'text-zinc-400'
+              }`}
           >
             <BarChart3 className="w-5 h-5" />
             <span>Chart</span>
@@ -506,13 +495,12 @@ export const App: React.FC = () => {
               setMainView('picks');
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
-            className={`relative flex flex-col items-center justify-center gap-1 py-1.5 rounded-xl text-[11px] font-semibold transition-colors ${
-              mainView === 'picks' ? 'text-emerald-400' : 'text-zinc-400'
-            }`}
+            className={`relative flex flex-col items-center justify-center gap-1 py-1.5 rounded-xl text-[11px] font-semibold transition-colors ${mainView === 'picks' ? 'text-emerald-400' : 'text-zinc-400'
+              }`}
           >
             <Target className="w-5 h-5" />
             <span>Proyeksi</span>
-            {(forecast?.candidates.length ?? dailyPicks.length) > 0 && (
+            {(forecast ? forecast.actionableBuys.length : dailyPicks.length) > 0 && (
               <span className="absolute top-1 right-4 w-2 h-2 rounded-full bg-emerald-400" />
             )}
           </button>
@@ -523,9 +511,8 @@ export const App: React.FC = () => {
               setMainView('news');
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
-            className={`relative flex flex-col items-center justify-center gap-1 py-1.5 rounded-xl text-[11px] font-semibold transition-colors ${
-              mainView === 'news' ? 'text-emerald-400' : 'text-zinc-400'
-            }`}
+            className={`relative flex flex-col items-center justify-center gap-1 py-1.5 rounded-xl text-[11px] font-semibold transition-colors ${mainView === 'news' ? 'text-emerald-400' : 'text-zinc-400'
+              }`}
           >
             <Newspaper className="w-5 h-5" />
             <span>Berita</span>
@@ -540,9 +527,8 @@ export const App: React.FC = () => {
               setMainView('markets');
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
-            className={`flex flex-col items-center justify-center gap-1 py-1.5 rounded-xl text-[11px] font-semibold transition-colors ${
-              mainView === 'markets' ? 'text-emerald-400' : 'text-zinc-400'
-            }`}
+            className={`flex flex-col items-center justify-center gap-1 py-1.5 rounded-xl text-[11px] font-semibold transition-colors ${mainView === 'markets' ? 'text-emerald-400' : 'text-zinc-400'
+              }`}
           >
             <Globe2 className="w-5 h-5" />
             <span>Pasar</span>
