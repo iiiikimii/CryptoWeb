@@ -87,13 +87,20 @@ export function formatPercent(value: number): string {
  */
 export function formatCoinVolume(volume: number): string {
   if (!Number.isFinite(volume) || volume === 0) return '0';
-  if (volume >= 1_000_000) {
+  const abs = Math.abs(volume);
+  if (abs >= 1_000_000_000_000) {
+    return `${(volume / 1_000_000_000_000).toFixed(2).replace('.', ',')} T`;
+  }
+  if (abs >= 1_000_000_000) {
+    return `${(volume / 1_000_000_000).toFixed(2).replace('.', ',')} M`;
+  }
+  if (abs >= 1_000_000) {
     return `${(volume / 1_000_000).toFixed(2).replace('.', ',')} Jt`;
   }
-  if (volume >= 1_000) {
+  if (abs >= 1_000) {
     return new Intl.NumberFormat('id-ID', { maximumFractionDigits: 2 }).format(volume);
   }
-  if (volume >= 1) {
+  if (abs >= 1) {
     return new Intl.NumberFormat('id-ID', { maximumFractionDigits: 4 }).format(volume);
   }
   return new Intl.NumberFormat('id-ID', { maximumFractionDigits: 6 }).format(volume);

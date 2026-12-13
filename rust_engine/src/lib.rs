@@ -694,6 +694,18 @@ pub async fn build_screener_response() -> Result<ScreenerResponse, ClientError> 
         };
 
         let sparkline = build_sparkline(price_7d, price_24h, ticker.low, ticker.high, ticker.last);
+        let volume_24h_idr = if ticker.vol_idr.is_finite() && ticker.vol_idr > 0.0 {
+            ticker.vol_idr
+        } else {
+            0.0
+        };
+        let vol_base_key = format!("vol_{}", base_raw);
+        let volume_24h_base = ticker
+            .extra
+            .get(&vol_base_key)
+            .map(parse_value_to_f64)
+            .filter(|v| v.is_finite() && *v > 0.0)
+            .unwrap_or(0.0);
 
         coins.push(ScreenerCoin {
             pair,
@@ -702,7 +714,9 @@ pub async fn build_screener_response() -> Result<ScreenerResponse, ClientError> 
             name,
             last_price: ticker.last,
             change_24h_percent,
-            volume_24h_idr: ticker.vol_idr,
+            volume_24h_idr,
+            volume_24h_base,
+            volume_share_pct: 0.0,
             high_24h: ticker.high,
             low_24h: ticker.low,
             spread_pct,
@@ -710,8 +724,24 @@ pub async fn build_screener_response() -> Result<ScreenerResponse, ClientError> 
         });
     }
 
-    // Urutkan seluruh pasar dari volume 24 jam Rupiah terbesar
-    coins.sort_by(|a, b| b.volume_24h_idr.total_cmp(&a.volume_24h_idr));
+    // Hitung total volume 24 jam seluruh pasar IDR resmi Indodax & porsi (%) tiap koin
+    let total_market_volume_idr: f64 = coins
+        .iter()
+        .map(|c| c.volume_24h_idr)
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .sum();
+    if total_market_volume_idr > 0.0 {
+        for coin in &mut coins {
+            coin.volume_share_pct = round2((coin.volume_24h_idr / total_market_volume_idr) * 100.0);
+        }
+    }
+
+    // Urutkan seluruh pasar dari volume 24 jam Rupiah terbanyak -> terkecil secara deterministik
+    coins.sort_by(|a, b| {
+        b.volume_24h_idr
+            .total_cmp(&a.volume_24h_idr)
+            .then_with(|| a.pair.cmp(&b.pair))
+    });
 
     let daily_picks = build_daily_buy_picks(&coins, &summaries.prices_7d);
     let total_coins = coins.len();
@@ -720,6 +750,7 @@ pub async fn build_screener_response() -> Result<ScreenerResponse, ClientError> 
         coins,
         daily_picks,
         total_coins,
+        total_market_volume_idr,
         updated_at: now_ts,
     })
 }

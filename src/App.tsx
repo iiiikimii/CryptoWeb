@@ -275,7 +275,7 @@ export const App: React.FC = () => {
                 }`}
             >
               <Globe2 className="w-4 h-4" />
-              <span>Semua Koin</span>
+              <span>Volume &amp; Semua Koin</span>
               {totalCoins > 0 && (
                 <span
                   className={`text-[11px] font-mono px-1.5 py-0.5 rounded-md ${mainView === 'markets'
@@ -531,7 +531,7 @@ export const App: React.FC = () => {
               }`}
           >
             <Globe2 className="w-5 h-5" />
-            <span>Pasar</span>
+            <span>Volume</span>
           </button>
         </div>
       </nav>

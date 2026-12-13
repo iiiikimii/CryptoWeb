@@ -135,6 +135,9 @@ pub struct IndodaxTickerRaw {
     pub vol_idr: f64,
     #[serde(default)]
     pub name: String,
+    /// Menangkap field dinamis resmi Indodax seperti `vol_btc`, `vol_sol`, `vol_pepe`.
+    #[serde(flatten)]
+    pub extra: HashMap<String, Value>,
 }
 
 // ============================================================================
@@ -398,6 +401,8 @@ pub struct ScreenerCoin {
     pub last_price: f64,
     pub change_24h_percent: f64,
     pub volume_24h_idr: f64,
+    pub volume_24h_base: f64,
+    pub volume_share_pct: f64,
     pub high_24h: f64,
     pub low_24h: f64,
     pub spread_pct: f64,
@@ -433,6 +438,7 @@ pub struct ScreenerResponse {
     pub coins: Vec<ScreenerCoin>,
     pub daily_picks: Vec<DailyBuyPick>,
     pub total_coins: usize,
+    pub total_market_volume_idr: f64,
     pub updated_at: i64,
 }
 

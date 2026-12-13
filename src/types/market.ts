@@ -216,6 +216,8 @@ export interface ScreenerCoin {
   lastPrice: number;
   change24hPercent: number;
   volume24hIdr: number;
+  volume24hBase?: number;
+  volumeSharePct?: number;
   high24h: number;
   low24h: number;
   spreadPct?: number;
@@ -247,6 +249,7 @@ export interface ScreenerResponse {
   coins: ScreenerCoin[];
   dailyPicks?: DailyBuyPick[];
   totalCoins?: number;
+  totalMarketVolumeIdr?: number;
   updatedAt: number;
 }
 

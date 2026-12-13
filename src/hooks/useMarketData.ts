@@ -89,7 +89,9 @@ function readCachedScreener(): { coins: ScreenerCoin[]; dailyPicks: DailyBuyPick
             typeof c.pair === 'string' &&
             typeof c.symbol === 'string' &&
             typeof c.lastPrice === 'number' &&
-            Number.isFinite(c.lastPrice)
+            Number.isFinite(c.lastPrice) &&
+            typeof c.volume24hIdr === 'number' &&
+            Number.isFinite(c.volume24hIdr)
         )
       : [];
     const validPicks = Array.isArray(parsed.dailyPicks)
