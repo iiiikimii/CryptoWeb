@@ -27,11 +27,13 @@ import { PriceChart } from './components/chart/PriceChart';
 import { RsiPanel } from './components/chart/RsiPanel';
 import { BeginnerGuideModal } from './components/layout/BeginnerGuideModal';
 import { Header } from './components/layout/Header';
+import { CoinNewsPanel } from './components/news/CoinNewsPanel';
 import { MarketNewsHub } from './components/news/MarketNewsHub';
 import { CoinRadar } from './components/screener/CoinRadar';
 import { FavoritesBar } from './components/screener/FavoritesBar';
 import { PaperTradingSimulator } from './components/tools/PaperTradingSimulator';
 import { ScalpingCalculator } from './components/tools/ScalpingCalculator';
+import { useCoinNews } from './hooks/useCoinNews';
 import { useFavorites } from './hooks/useFavorites';
 import { useMarketData } from './hooks/useMarketData';
 import { useMarketForecast } from './hooks/useMarketForecast';
@@ -86,6 +88,12 @@ export const App: React.FC = () => {
     return { pair: selectedPair, symbol: `${base}/IDR`, baseAsset: base, name: base };
   }, [screener, selectedPair]);
 
+  const {
+    coinNews,
+    isLoading: isLoadingCoinNews,
+    refetchCoinNews,
+  } = useCoinNews(selectedPair, activeCoin.name);
+
   const handleSelectCoin = (pair: string) => {
     setSelectedPair(pair);
     setMainView('studio');
@@ -110,6 +118,19 @@ export const App: React.FC = () => {
 
   const enrichedAdvisor = useMemo(() => {
     if (!market?.advisor) return market?.advisor;
+    if (coinNews && (coinNews.articles.length > 0 || coinNews.riskAlert)) {
+      const topHeadline = coinNews.articles[0]?.title ?? null;
+      return {
+        ...market.advisor,
+        newsSentiment: coinNews.riskAlert ? 'bearish' : coinNews.sentiment,
+        newsHeadline: topHeadline,
+        newsNote:
+          coinNews.riskAlert ??
+          (topHeadline
+            ? `Berita Resmi Indodax: "${topHeadline}"`
+            : market.advisor.newsNote),
+      };
+    }
     if (!activeCoinNewsCall) return market.advisor;
     const sentiment: 'bullish' | 'bearish' | 'neutral' =
       activeCoinNewsCall.callType === 'POTENSI NAIK'
@@ -123,7 +144,7 @@ export const App: React.FC = () => {
       newsHeadline: activeCoinNewsCall.headline,
       newsNote: `${activeCoinNewsCall.source}: "${activeCoinNewsCall.headline}"`,
     };
-  }, [market?.advisor, activeCoinNewsCall]);
+  }, [market?.advisor, coinNews, activeCoinNewsCall]);
 
   const newsCallsCount = news?.coinCalls?.length ?? 0;
 
@@ -293,6 +314,25 @@ export const App: React.FC = () => {
         {/* 4. Konten Tab Aktif */}
         {mainView === 'studio' && (
           <div className="space-y-5">
+            {/* Alarm Darurat Merah: Detektor Jebakan Volume Jual / Distribusi Paus (seperti EDEN) */}
+            {market?.isVolumeTrap && market.volumeTrapWarning && (
+              <div className="rounded-2xl border-2 border-rose-500/60 bg-gradient-to-r from-[#2A111A] via-[#211018] to-[#1A1016] p-4 flex items-start gap-3 shadow-lg shadow-rose-950/30">
+                <AlertTriangle className="w-6 h-6 text-rose-400 shrink-0 mt-0.5 animate-pulse" />
+                <div className="space-y-1">
+                  <div className="text-sm sm:text-base font-extrabold text-rose-300 tracking-tight">
+                    ALARM BAHAYA: JEBAKAN VOLUME JUAL / DUMPING TERDETEKSI!
+                  </div>
+                  <p className="text-xs sm:text-sm text-rose-100/90 leading-relaxed">
+                    {market.volumeTrapWarning}
+                  </p>
+                  <p className="text-[11px] text-rose-200/75">
+                    Jangan tergiur volume besar saat harga sedang merah/jatuh dari puncak 24j. Jika
+                    sudah terlanjur punya, patuhi batas Cut Loss maksimal 1–2% — jangan ditahan!
+                  </p>
+                </div>
+              </div>
+            )}
+
             <SignalSummary
               market={market}
               coinName={activeCoin.name}
@@ -332,6 +372,17 @@ export const App: React.FC = () => {
                 />
 
                 <RsiPanel rsi={market?.rsi ?? null} />
+
+                <CoinNewsPanel
+                  symbol={market?.symbol ?? activeCoin.symbol}
+                  coinNews={coinNews}
+                  isLoading={isLoadingCoinNews}
+                  onRefresh={refetchCoinNews}
+                  onOpenAllNews={() => {
+                    setMainView('news');
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                />
 
                 <DeepAnalysisPanel
                   analysis={market?.deepAnalysis}
@@ -441,6 +492,7 @@ export const App: React.FC = () => {
         {mainView === 'markets' && (
           <CoinRadar
             coins={screener}
+            newsCalls={news?.coinCalls ?? []}
             selectedPair={selectedPair}
             favorites={favorites}
             isFavorite={isFavorite}

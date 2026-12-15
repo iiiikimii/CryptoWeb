@@ -7,7 +7,8 @@
 
 use crate::indodax_client::{ClientError, IndodaxClient};
 use crate::models::{
-    parse_value_to_f64, FearGreedData, IndodaxSummariesRaw, NewsCoinCall, NewsItem, NewsResponse,
+    parse_value_to_f64, CoinNewsResponse, FearGreedData, IndodaxSummariesRaw, NewsCoinCall,
+    NewsItem, NewsResponse,
 };
 use reqwest::Client;
 use std::collections::{HashMap, HashSet};
@@ -16,6 +17,8 @@ use std::time::Duration;
 
 /// Cache memori ringan 30 detik untuk RSS berita Indodax agar tahan rate-limit & hemat CPU.
 static NEWS_CACHE: OnceLock<Mutex<Option<(i64, NewsResponse)>>> = OnceLock::new();
+/// Cache memori 120 detik per koin untuk pencarian berita khusus koin di `blog.indodax.com`.
+static COIN_NEWS_CACHE: OnceLock<Mutex<HashMap<String, (i64, CoinNewsResponse)>>> = OnceLock::new();
 static NEWS_HTTP: OnceLock<Client> = OnceLock::new();
 
 /// Kamus koin IDR aktif di Indodax untuk mendeteksi koin yang dibahas pada berita resmi Indodax.
@@ -82,36 +85,20 @@ pub async fn build_news_response() -> Result<NewsResponse, ClientError> {
         }
     }
 
-    let client = NEWS_HTTP
-        .get_or_init(|| {
-            Client::builder()
-                .timeout(Duration::from_secs(7))
-                .pool_max_idle_per_host(4)
-                .pool_idle_timeout(Duration::from_secs(15))
-                .user_agent("Mozilla/5.0 (compatible; IndodaxPulse/1.0)")
-                .build()
-                .unwrap_or_else(|_| Client::new())
-        })
-        .clone();
-
+    let client = shared_news_client();
     let indodax_client = IndodaxClient::new()?;
 
-    // Seluruh 4 sumber paralel 100% berasal dari domain resmi https://indodax.com
-    let (berita_res, signal_res, academy_res, summaries_res) = tokio::join!(
+    // Seluruh sumber paralel 100% berasal dari domain resmi Indodax (blog.indodax.com & indodax.com)
+    let (blog_res, pengumuman_res, summaries_res) = tokio::join!(
         fetch_rss_feed(
             &client,
-            "Indodax Berita",
-            "https://indodax.com/academy/category/berita/feed/"
+            "Indodax Berita & Outlook",
+            "https://blog.indodax.com/feed/"
         ),
         fetch_rss_feed(
             &client,
-            "Indodax Market Signal",
-            "https://indodax.com/academy/category/market-signal/feed/"
-        ),
-        fetch_rss_feed(
-            &client,
-            "Indodax Academy",
-            "https://indodax.com/academy/feed/"
+            "Pengumuman Resmi Indodax",
+            "https://blog.indodax.com/category/pengumuman/feed/"
         ),
         indodax_client.fetch_summaries(),
     );
@@ -130,7 +117,7 @@ pub async fn build_news_response() -> Result<NewsResponse, ClientError> {
     };
 
     let mut articles: Vec<NewsItem> = Vec::new();
-    for batch in [berita_res, signal_res, academy_res] {
+    for batch in [blog_res, pengumuman_res] {
         if let Ok(items) = batch {
             articles.extend(items);
         }
@@ -383,12 +370,198 @@ fn parse_rss_items(xml: &str, source: &str, max_items: usize) -> Vec<NewsItem> {
     items
 }
 
-/// Validasi ketat: tautan berita hanya boleh berasal dari domain resmi `https://indodax.com/`
-/// (mencegah XSS, `javascript:`, maupun open-redirect ke situs phishing).
+/// Validasi ketat: tautan berita hanya boleh berasal dari domain resmi Indodax
+/// (`https://indodax.com/` atau `https://blog.indodax.com/`) — anti-XSS & anti-open-redirect.
 fn is_safe_http_url(url: &str) -> bool {
     let lower = url.trim().to_ascii_lowercase();
-    (lower.starts_with("https://indodax.com/") || lower.starts_with("https://www.indodax.com/"))
+    (lower.starts_with("https://indodax.com/")
+        || lower.starts_with("https://www.indodax.com/")
+        || lower.starts_with("https://blog.indodax.com/"))
         && url.len() <= 2048
+}
+
+fn shared_news_client() -> Client {
+    NEWS_HTTP
+        .get_or_init(|| {
+            Client::builder()
+                .timeout(Duration::from_secs(7))
+                .pool_max_idle_per_host(4)
+                .pool_idle_timeout(Duration::from_secs(15))
+                .user_agent("IndodaxPulse/1.0")
+                .build()
+                .unwrap_or_else(|_| Client::new())
+        })
+        .clone()
+}
+
+fn sanitize_search_term(raw: &str) -> String {
+    raw.chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == ' ' || *c == '-')
+        .take(32)
+        .collect::<String>()
+        .trim()
+        .to_ascii_lowercase()
+}
+
+fn text_matches_coin(text: &str, base_lower: &str, coin_name_lower: &str) -> bool {
+    let (lower, token_strings) = tokenize_lower(text);
+    let tokens: Vec<&str> = token_strings.iter().map(String::as_str).collect();
+
+    if !coin_name_lower.is_empty()
+        && coin_name_lower.len() >= 4
+        && contains_keyword(&lower, &tokens, coin_name_lower)
+    {
+        return true;
+    }
+    let paren = format!("({})", base_lower);
+    if lower.contains(&paren) {
+        return true;
+    }
+    if base_lower.len() >= 3 && contains_keyword(&lower, &tokens, base_lower) {
+        return true;
+    }
+    false
+}
+
+/// Mengambil Berita & Pengumuman Resmi Indodax KHUSUS untuk 1 koin tertentu (semua 400+ koin IDR).
+/// Memanfaatkan pencarian RSS resmi `https://blog.indodax.com/?s={query}&feed=rss2` + cache 120 detik.
+pub async fn build_coin_news_response(
+    pair_lower: &str,
+    raw_coin_name: Option<&str>,
+) -> Result<CoinNewsResponse, ClientError> {
+    let now = IndodaxClient::now_unix_secs();
+    if let Ok(guard) = COIN_NEWS_CACHE
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+    {
+        if let Some((ts, cached)) = guard.get(pair_lower) {
+            if now - *ts < 120 {
+                return Ok(cached.clone());
+            }
+        }
+    }
+
+    let base_lower = pair_lower.trim_end_matches("idr");
+    let base_upper = base_lower.to_ascii_uppercase();
+    let symbol = format!("{}/IDR", base_upper);
+    let coin_name_clean = raw_coin_name
+        .map(sanitize_search_term)
+        .unwrap_or_default();
+
+    let client = shared_news_client();
+
+    let primary_q = if !coin_name_clean.is_empty() && coin_name_clean != base_lower {
+        coin_name_clean.replace(' ', "+")
+    } else {
+        base_lower.to_string()
+    };
+    let primary_url = format!("https://blog.indodax.com/?s={}&feed=rss2", primary_q);
+    let secondary_url = if primary_q != base_lower && base_lower.len() >= 3 {
+        Some(format!("https://blog.indodax.com/?s={}&feed=rss2", base_lower))
+    } else {
+        None
+    };
+
+    let (res1, res2, general_res) = tokio::join!(
+        fetch_rss_feed(&client, "Indodax Blog", &primary_url),
+        async {
+            match secondary_url {
+                Some(ref u) => fetch_rss_feed(&client, "Indodax Blog", u).await,
+                None => Ok(Vec::new()),
+            }
+        },
+        fetch_rss_feed(
+            &client,
+            "Pengumuman Indodax",
+            "https://blog.indodax.com/category/pengumuman/feed/"
+        ),
+    );
+
+    let mut matched: Vec<NewsItem> = Vec::new();
+    for batch in [res1, res2, general_res] {
+        if let Ok(items) = batch {
+            for item in items {
+                let hay = format!("{} {}", item.title, item.summary);
+                if text_matches_coin(&hay, base_lower, &coin_name_clean) {
+                    matched.push(item);
+                }
+            }
+        }
+    }
+
+    matched.sort_by(|a, b| b.published_ts.cmp(&a.published_ts));
+    let mut seen_links: HashSet<String> = HashSet::new();
+    matched.retain(|item| seen_links.insert(item.link.to_ascii_lowercase()));
+    matched.truncate(8);
+
+    // Analisis sentimen + deteksi peringatan keras (Delisting / Maintenance / Listing Baru Volatil)
+    let mut bull = 0usize;
+    let mut bear = 0usize;
+    let mut risk_alert: Option<String> = None;
+
+    for art in &matched {
+        let lower = format!("{} {}", art.title, art.summary).to_ascii_lowercase();
+        if lower.contains("delist")
+            || lower.contains("suspend")
+            || lower.contains("special treatment")
+            || lower.contains("penghentian")
+            || lower.contains("migrasi")
+            || lower.contains("maintenance")
+        {
+            risk_alert = Some(format!(
+                "PERINGATAN PENGUMUMAN RESMI INDODAX: \"{}\" — cek detailnya sebelum transaksi!",
+                art.title
+            ));
+            bear += 2;
+        } else if lower.contains("listing di indodax") && risk_alert.is_none() {
+            risk_alert = Some(format!(
+                "Koin berstatus Listing Baru Indodax (\"{}\") — koin baru listing sangat rawan pompa lalu banting ekstrem (pump & dump). Wajib disiplin SL ketat!",
+                art.title
+            ));
+        }
+
+        if art.sentiment == "bullish" {
+            bull += 1;
+        } else if art.sentiment == "bearish" {
+            bear += 1;
+        }
+    }
+
+    let (sentiment, sentiment_label) = if bear > bull {
+        ("bearish".to_string(), "Waspada / Negatif".to_string())
+    } else if bull > bear {
+        ("bullish".to_string(), "Katalis Positif".to_string())
+    } else if matched.is_empty() {
+        (
+            "neutral".to_string(),
+            "Tidak Ada Berita Khusus di Indodax".to_string(),
+        )
+    } else {
+        ("neutral".to_string(), "Netral / Informatif".to_string())
+    };
+
+    let response = CoinNewsResponse {
+        pair: pair_lower.to_string(),
+        symbol,
+        base_asset: base_upper,
+        sentiment,
+        sentiment_label,
+        risk_alert,
+        articles: matched,
+        updated_at: now,
+    };
+
+    if let Ok(mut guard) = COIN_NEWS_CACHE
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+    {
+        if guard.len() > 100 {
+            guard.clear();
+        }
+        guard.insert(pair_lower.to_string(), (now, response.clone()));
+    }
+
+    Ok(response)
 }
 
 fn parse_rfc2822_timestamp(raw: &str) -> i64 {

@@ -132,17 +132,60 @@ export const OrderbookTranslator: React.FC<OrderbookTranslatorProps> = ({
         </div>
       </div>
 
-      {/* Ringkasan Transaksi 1 Menit Terakhir */}
-      <div className="rounded-lg bg-[#0C1017] border border-[#1B2230] px-3 py-2 flex items-center justify-between text-xs">
-        <span className="text-zinc-500">Kecepatan (1m)</span>
-        <div className="flex items-center gap-2 font-mono num-tabular">
-          <span className="text-zinc-100 font-semibold">
-            {activity?.tradesLast1m ?? 0} trx
-          </span>
-          <span className="text-zinc-700">|</span>
-          <span className="text-emerald-400">{activity?.buyTrades1m ?? 0}B</span>
-          <span className="text-rose-400">{activity?.sellTrades1m ?? 0}J</span>
+      {/* Ringkasan Transaksi 1 Menit Terakhir + Arus Volume Beli vs Jual Nyata (Detektor Dump) */}
+      <div className="rounded-lg bg-[#0C1017] border border-[#1B2230] p-3 space-y-2 text-xs">
+        <div className="flex items-center justify-between">
+          <span className="text-zinc-500">Kecepatan (1m)</span>
+          <div className="flex items-center gap-2 font-mono num-tabular">
+            <span className="text-zinc-100 font-semibold">
+              {activity?.tradesLast1m ?? 0} trx
+            </span>
+            <span className="text-zinc-700">|</span>
+            <span className="text-emerald-400">{activity?.buyTrades1m ?? 0}B</span>
+            <span className="text-rose-400">{activity?.sellTrades1m ?? 0}J</span>
+          </div>
         </div>
+
+        {typeof activity?.buyVolumePct === 'number' &&
+          typeof activity?.sellVolumePct === 'number' && (
+            <div className="pt-2 border-t border-white/[0.05] space-y-1.5">
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="text-zinc-400 font-medium">
+                  Arus Transaksi Live (Beli vs Jual)
+                </span>
+                <span
+                  className={`font-mono font-bold ${
+                    activity.flowBias === 'bearish'
+                      ? 'text-rose-400'
+                      : activity.flowBias === 'bullish'
+                        ? 'text-emerald-400'
+                        : 'text-zinc-300'
+                  }`}
+                >
+                  {activity.buyVolumePct.toFixed(0)}% B / {activity.sellVolumePct.toFixed(0)}% J
+                </span>
+              </div>
+              <div className="h-2 w-full rounded-full bg-rose-500/85 overflow-hidden flex">
+                <div
+                  className="h-full bg-emerald-500 transition-all duration-500"
+                  style={{ width: `${activity.buyVolumePct}%` }}
+                />
+              </div>
+              {activity.flowLabel && (
+                <div
+                  className={`text-[11px] font-semibold ${
+                    activity.flowBias === 'bearish'
+                      ? 'text-rose-300'
+                      : activity.flowBias === 'bullish'
+                        ? 'text-emerald-300'
+                        : 'text-zinc-400'
+                  }`}
+                >
+                  {activity.flowLabel}
+                </div>
+              )}
+            </div>
+          )}
       </div>
     </section>
   );

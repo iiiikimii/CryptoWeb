@@ -929,6 +929,8 @@ pub fn build_trade_advisor(
     news_headline: Option<String>,
     signal_candle_time: i64,
     next_candle_close_ts: i64,
+    change_24h_percent: f64,
+    drop_from_high_pct: f64,
 ) -> TradeAdvisor {
     let last_price = ref_price;
     let candles = closed_candles;
@@ -1251,6 +1253,25 @@ pub fn build_trade_advisor(
         _ => format!("Tidak ada berita negatif untuk {} di Indodax hari ini.", symbol),
     };
 
+    // Deteksi JEBAKAN VOLUME / DISTRIBUSI PAUS (seperti kasus EDEN: volume besar tapi 70%+ transaksi JUAL & rontok dari High 24j!)
+    let is_dump_volume_trap = drop_from_high_pct <= -15.0
+        || activity.sell_volume_pct >= 62.0
+        || change_24h_percent <= -6.0;
+
+    if is_dump_volume_trap {
+        safety -= 28;
+        red_flags.push(format!(
+            "BAHAYA JEBAKAN VOLUME / DUMPING: Harga sudah turun {:.1}% dari puncak 24j (24j {:+.1}%) & arus transaksi {:.0}% JUAL vs {:.0}% Beli — JANGAN MASUK!",
+            drop_from_high_pct, change_24h_percent, activity.sell_volume_pct, activity.buy_volume_pct
+        ));
+    } else if activity.buy_volume_pct >= 60.0 {
+        safety += 8;
+        green_flags.push(format!(
+            "Arus transaksi live Indodax dominan BELI ({:.0}% Beli vs {:.0}% Jual).",
+            activity.buy_volume_pct, activity.sell_volume_pct
+        ));
+    }
+
     let safety_score = safety.clamp(10, 96) as u8;
 
     // 8. Tentukan Keputusan Realistis + Jenis Setup
@@ -1275,10 +1296,22 @@ pub fn build_trade_advisor(
         && green_flags.len() > red_flags.len()
         && !chart_downtrend
         && !macro_crash_block
+        && !is_dump_volume_trap
         && news_sentiment != "bearish"
         && (mtf_trend_15m != "bearish" || confirmed_oversold_bounce);
 
-    let (action, action_label, setup_type, order_type, wait_condition) = if rsi_val > 70.0 || pos_in_swing > 0.92 {
+    let (action, action_label, setup_type, order_type, wait_condition) = if is_dump_volume_trap {
+        (
+            "avoid".to_string(),
+            "BAHAYA JEBAKAN VOLUME JUAL (DUMP) — DILARANG MASUK!".to_string(),
+            "Distribusi / Buang Barang".to_string(),
+            "DILARANG BELI (VOLUME JUAL DOMINAN)".to_string(),
+            format!(
+                "Volume besar pada {} BUKAN tanda naik — harga sudah rontok {:.1}% dari puncak 24j & {:.0}% transaksi live adalah PENJUALAN. Tahan Rupiah Anda agar tidak minus!",
+                symbol, drop_from_high_pct, activity.sell_volume_pct
+            ),
+        )
+    } else if rsi_val > 70.0 || pos_in_swing > 0.92 {
         (
             "take_profit".to_string(),
             "AREA PUCUK — JANGAN BELI / AMBIL PROFIT".to_string(),

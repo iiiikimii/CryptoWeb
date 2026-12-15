@@ -405,6 +405,25 @@ pub async fn build_market_response(
         .map(|c| c.time + tf_secs)
         .unwrap_or(now_ts + tf_secs);
 
+    let drop_from_high_pct = if high_24h > 0.0 && last_price > 0.0 && last_price < high_24h {
+        round2(((last_price - high_24h) / high_24h) * 100.0)
+    } else {
+        0.0
+    };
+
+    let is_volume_trap = drop_from_high_pct <= -15.0
+        || activity.sell_volume_pct >= 62.0
+        || (volume_24h_idr >= 300_000_000.0 && change_24h_percent <= -5.0);
+
+    let volume_trap_warning = if is_volume_trap {
+        Some(format!(
+            "WASPADA JEBAKAN VOLUME PADA {}: Harga sudah jatuh {:.1}% dari High 24j (24j {:+.1}%) dengan arus transaksi {:.0}% JUAL vs {:.0}% Beli. Volume besar saat harga turun berarti paus sedang BUANG BARANG (Distribusi) — JANGAN MASUK!",
+            symbol, drop_from_high_pct, change_24h_percent, activity.sell_volume_pct, activity.buy_volume_pct
+        ))
+    } else {
+        None
+    };
+
     let advisor = build_trade_advisor(
         &symbol,
         &timeframe,
@@ -422,6 +441,8 @@ pub async fn build_market_response(
         news_headline,
         signal_candle_time,
         next_candle_close_ts,
+        change_24h_percent,
+        drop_from_high_pct,
     );
 
     // Selaraskan trade_plan (yang tampil di Hero & garis TP/SL chart) dengan target realistis
@@ -450,7 +471,10 @@ pub async fn build_market_response(
         change_24h_percent,
         high_24h,
         low_24h,
+        drop_from_high_pct,
         volume_24h_idr,
+        is_volume_trap,
+        volume_trap_warning,
         candles,
         ema9,
         ema21,
@@ -707,6 +731,29 @@ pub async fn build_screener_response() -> Result<ScreenerResponse, ClientError> 
             .filter(|v| v.is_finite() && *v > 0.0)
             .unwrap_or(0.0);
 
+        let drop_from_high_pct = if ticker.high > 0.0 && ticker.last < ticker.high {
+            round2(((ticker.last - ticker.high) / ticker.high) * 100.0)
+        } else {
+            0.0
+        };
+
+        // Klasifikasi Kualitas Volume (Detektor Jebakan Volume Jual / Distribusi Paus)
+        let volume_quality = if volume_24h_idr >= 300_000_000.0
+            && (change_24h_percent <= -4.0 || drop_from_high_pct <= -18.0)
+        {
+            "dump_trap".to_string()
+        } else if change_24h_percent >= 18.0 {
+            "pump_risk".to_string()
+        } else if volume_24h_idr >= 500_000_000.0
+            && (0.0..18.0).contains(&change_24h_percent)
+            && drop_from_high_pct > -12.0
+            && spread_pct <= 0.45
+        {
+            "healthy_buy".to_string()
+        } else {
+            "neutral".to_string()
+        };
+
         coins.push(ScreenerCoin {
             pair,
             symbol,
@@ -717,6 +764,8 @@ pub async fn build_screener_response() -> Result<ScreenerResponse, ClientError> 
             volume_24h_idr,
             volume_24h_base,
             volume_share_pct: 0.0,
+            drop_from_high_pct,
+            volume_quality,
             high_24h: ticker.high,
             low_24h: ticker.low,
             spread_pct,

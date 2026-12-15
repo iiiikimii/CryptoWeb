@@ -134,6 +134,10 @@ export interface MarketActivity {
   sellTrades1m: number;
   status: string;
   level: ActivityLevel;
+  buyVolumePct?: number;
+  sellVolumePct?: number;
+  flowLabel?: string;
+  flowBias?: IndicatorBias;
 }
 
 export interface TradePlan {
@@ -194,7 +198,10 @@ export interface MarketResponse {
   change24hPercent: number;
   high24h: number;
   low24h: number;
+  dropFromHighPct?: number;
   volume24hIdr: number;
+  isVolumeTrap?: boolean;
+  volumeTrapWarning?: string | null;
   candles: CandlePoint[];
   ema9: IndicatorPoint[];
   ema21: IndicatorPoint[];
@@ -218,6 +225,8 @@ export interface ScreenerCoin {
   volume24hIdr: number;
   volume24hBase?: number;
   volumeSharePct?: number;
+  dropFromHighPct?: number;
+  volumeQuality?: 'healthy_buy' | 'dump_trap' | 'pump_risk' | 'neutral';
   high24h: number;
   low24h: number;
   spreadPct?: number;
@@ -289,6 +298,17 @@ export interface FearGreedData {
 export interface NewsResponse {
   fearGreed: FearGreedData | null;
   coinCalls: NewsCoinCall[];
+  articles: NewsItem[];
+  updatedAt: number;
+}
+
+export interface CoinNewsResponse {
+  pair: string;
+  symbol: string;
+  baseAsset: string;
+  sentiment: IndicatorBias;
+  sentimentLabel: string;
+  riskAlert: string | null;
   articles: NewsItem[];
   updatedAt: number;
 }

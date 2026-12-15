@@ -302,6 +302,11 @@ pub struct MarketActivity {
     pub sell_trades_1m: usize,
     pub status: String,
     pub level: String,
+    /// Persentase volume Rupiah transaksi BELI vs JUAL dari hingga 500 transaksi live terakhir Indodax.
+    pub buy_volume_pct: f64,
+    pub sell_volume_pct: f64,
+    pub flow_label: String,
+    pub flow_bias: String, // "bullish" | "bearish" | "neutral"
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -373,7 +378,10 @@ pub struct MarketResponse {
     pub change_24h_percent: f64,
     pub high_24h: f64,
     pub low_24h: f64,
+    pub drop_from_high_pct: f64,
     pub volume_24h_idr: f64,
+    pub is_volume_trap: bool,
+    pub volume_trap_warning: Option<String>,
     pub candles: Vec<CandlePoint>,
     pub ema9: Vec<IndicatorPoint>,
     pub ema21: Vec<IndicatorPoint>,
@@ -403,6 +411,9 @@ pub struct ScreenerCoin {
     pub volume_24h_idr: f64,
     pub volume_24h_base: f64,
     pub volume_share_pct: f64,
+    pub drop_from_high_pct: f64,
+    /// "healthy_buy" | "dump_trap" | "pump_risk" | "neutral"
+    pub volume_quality: String,
     pub high_24h: f64,
     pub low_24h: f64,
     pub spread_pct: f64,
@@ -487,6 +498,20 @@ pub struct FearGreedData {
 pub struct NewsResponse {
     pub fear_greed: Option<FearGreedData>,
     pub coin_calls: Vec<NewsCoinCall>,
+    pub articles: Vec<NewsItem>,
+    pub updated_at: i64,
+}
+
+/// Berita & Pengumuman Resmi Indodax khusus untuk 1 koin tertentu (`GET /api/news?pair=edenidr&name=OpenEden`).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CoinNewsResponse {
+    pub pair: String,
+    pub symbol: String,
+    pub base_asset: String,
+    pub sentiment: String, // "bullish" | "bearish" | "neutral"
+    pub sentiment_label: String,
+    pub risk_alert: Option<String>,
     pub articles: Vec<NewsItem>,
     pub updated_at: i64,
 }

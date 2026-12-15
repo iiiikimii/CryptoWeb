@@ -11,6 +11,7 @@
 
 import React, { useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowDown,
   ArrowDownWideNarrow,
   ArrowUp,
@@ -18,11 +19,13 @@ import {
   ArrowUpNarrowWide,
   ArrowUpRight,
   BarChart2,
+  Newspaper,
   Search,
+  ShieldCheck,
   Star,
   X,
 } from 'lucide-react';
-import type { ScreenerCoin } from '../../types/market';
+import type { NewsCoinCall, ScreenerCoin } from '../../types/market';
 import {
   formatCoinVolume,
   formatCompactIdr,
@@ -34,6 +37,7 @@ import { TokenAvatar } from '../common/TokenAvatar';
 
 interface CoinRadarProps {
   coins: ScreenerCoin[];
+  newsCalls?: NewsCoinCall[];
   selectedPair: string;
   favorites: string[];
   isFavorite: (pair: string) => boolean;
@@ -44,6 +48,7 @@ interface CoinRadarProps {
 
 type FilterTab =
   | 'volume_desc'
+  | 'volume_healthy'
   | 'volume_asc'
   | 'gainers'
   | 'losers'
@@ -74,11 +79,37 @@ const STABLE_BASES = new Set([
   'gusd',
 ]);
 
-function getLiquidityBadge(volIdr: number): { label: string; className: string } {
-  if (volIdr >= 5_000_000_000) {
+function getVolumeStatusBadge(coin: ScreenerCoin): { label: string; className: string } {
+  const volIdr = Number.isFinite(coin.volume24hIdr) ? coin.volume24hIdr : 0;
+  const dropFromHigh =
+    typeof coin.dropFromHighPct === 'number' && Number.isFinite(coin.dropFromHighPct)
+      ? coin.dropFromHighPct
+      : coin.high24h > 0 && coin.lastPrice < coin.high24h
+        ? ((coin.lastPrice - coin.high24h) / coin.high24h) * 100
+        : 0;
+
+  if (
+    coin.volumeQuality === 'dump_trap' ||
+    (volIdr >= 300_000_000 && (coin.change24hPercent <= -4 || dropFromHigh <= -18))
+  ) {
     return {
-      label: 'Sangat Ramai',
-      className: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/25',
+      label: '⚠️ VOLUME JUAL (DUMP)',
+      className: 'bg-rose-500/20 text-rose-300 border-rose-500/45',
+    };
+  }
+  if (coin.volumeQuality === 'pump_risk' || coin.change24hPercent >= 18) {
+    return {
+      label: '⚠️ RAWAN PUCUK',
+      className: 'bg-amber-500/20 text-amber-200 border-amber-500/40',
+    };
+  }
+  if (
+    coin.volumeQuality === 'healthy_buy' ||
+    (volIdr >= 500_000_000 && coin.change24hPercent >= 0 && dropFromHigh > -12)
+  ) {
+    return {
+      label: '✅ VOLUME SEHAT',
+      className: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
     };
   }
   if (volIdr >= 1_000_000_000) {
@@ -90,23 +121,24 @@ function getLiquidityBadge(volIdr: number): { label: string; className: string }
   if (volIdr >= 100_000_000) {
     return {
       label: 'Sedang',
-      className: 'bg-amber-500/15 text-amber-300 border-amber-500/25',
+      className: 'bg-white/[0.06] text-zinc-300 border-white/[0.1]',
     };
   }
   if (volIdr > 0) {
     return {
       label: 'Tipis',
-      className: 'bg-rose-500/15 text-rose-300 border-rose-500/25',
+      className: 'bg-zinc-800/80 text-zinc-400 border-white/[0.08]',
     };
   }
   return {
     label: 'Rp 0',
-    className: 'bg-zinc-800 text-zinc-400 border-white/[0.08]',
+    className: 'bg-zinc-900 text-zinc-500 border-white/[0.06]',
   };
 }
 
 export const CoinRadar: React.FC<CoinRadarProps> = ({
   coins,
+  newsCalls = [],
   selectedPair,
   favorites,
   isFavorite,
@@ -163,10 +195,18 @@ export const CoinRadar: React.FC<CoinRadarProps> = ({
     };
   }, [coins, hideStablecoins]);
 
+  const newsCallMap = useMemo(() => {
+    const map = new Map<string, NewsCoinCall>();
+    for (const c of newsCalls) {
+      map.set(c.pair, c);
+    }
+    return map;
+  }, [newsCalls]);
+
   const handleSelectTab = (tab: FilterTab) => {
     setActiveTab(tab);
     setVisibleCount(PAGE_SIZE);
-    if (tab === 'volume_desc') {
+    if (tab === 'volume_desc' || tab === 'volume_healthy') {
       setSortField('volume');
       setSortDir('desc');
     } else if (tab === 'volume_asc') {
@@ -211,6 +251,23 @@ export const CoinRadar: React.FC<CoinRadarProps> = ({
 
     if (activeTab === 'favorites') {
       list = list.filter((c) => isFavorite(c.pair));
+    } else if (activeTab === 'volume_healthy') {
+      list = list.filter((c) => {
+        const dropFromHigh =
+          typeof c.dropFromHighPct === 'number'
+            ? c.dropFromHighPct
+            : c.high24h > 0 && c.lastPrice < c.high24h
+              ? ((c.lastPrice - c.high24h) / c.high24h) * 100
+              : 0;
+        return (
+          !STABLE_BASES.has(c.baseAsset.toLowerCase()) &&
+          c.volume24hIdr >= 500_000_000 &&
+          c.change24hPercent >= 0 &&
+          c.change24hPercent < 18 &&
+          dropFromHigh > -12 &&
+          (c.spreadPct ?? 0) <= 0.45
+        );
+      });
     } else if (activeTab === 'gainers' || activeTab === 'losers') {
       list = list.filter((c) => c.volume24hIdr >= 50_000_000);
     }
@@ -262,6 +319,11 @@ export const CoinRadar: React.FC<CoinRadarProps> = ({
       id: 'volume_desc',
       label: 'Volume Terbanyak → Terkecil',
       icon: <ArrowDownWideNarrow className="w-3.5 h-3.5" />,
+    },
+    {
+      id: 'volume_healthy',
+      label: 'Volume Sehat (Anti-Dump)',
+      icon: <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />,
     },
     {
       id: 'volume_asc',
@@ -366,6 +428,19 @@ export const CoinRadar: React.FC<CoinRadarProps> = ({
             Prioritaskan koin bervolume tinggi agar mudah beli &amp; jual cepat
           </div>
         </div>
+      </div>
+
+      {/* Peringatan Anti-Jebakan Volume (Pelajaran Penting agar Tidak Tertipu Volume Dump) */}
+      <div className="rounded-2xl border border-rose-500/25 bg-[#181219] px-4 py-3 text-xs text-rose-200/90 flex items-start gap-2.5">
+        <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+        <p className="leading-relaxed">
+          <strong>Peringatan Anti-Rugi:</strong> Volume 24j di Indodax adalah gabungan{' '}
+          <strong>BELI + JUAL</strong>. Jika koin bervolume miliaran tapi bertanda merah{' '}
+          <span className="font-bold text-rose-300">⚠️ VOLUME JUAL (DUMP)</span> (harga minus atau
+          rontok jauh dari High 24j), itu berarti paus sedang <strong>buang barang</strong> — JANGAN
+          MASUK! Gunakan filter <strong>Volume Sehat (Anti-Dump)</strong> dan cek berita + arus
+          Beli/Jual di chart sebelum membeli.
+        </p>
       </div>
 
       {/* 2. Kontainer Tabel Peringkat Volume & Semua Koin */}
@@ -570,7 +645,12 @@ export const CoinRadar: React.FC<CoinRadarProps> = ({
                     volumeStats.maxVol > 0
                       ? Math.min(100, Math.max(volIdr > 0 ? 3 : 0, (volIdr / volumeStats.maxVol) * 100))
                       : 0;
-                  const liq = getLiquidityBadge(volIdr);
+                  const liq = getVolumeStatusBadge(coin);
+                  const coinNewsCall = newsCallMap.get(coin.pair);
+                  const dropFromHigh =
+                    typeof coin.dropFromHighPct === 'number' && Number.isFinite(coin.dropFromHighPct)
+                      ? coin.dropFromHighPct
+                      : 0;
 
                   return (
                     <tr
@@ -623,6 +703,15 @@ export const CoinRadar: React.FC<CoinRadarProps> = ({
                                   Aktif
                                 </span>
                               )}
+                              {coinNewsCall && (
+                                <span
+                                  title={`Berita Indodax: ${coinNewsCall.headline}`}
+                                  className="inline-flex items-center gap-0.5 text-[10px] px-1.5 py-0.5 rounded-full bg-sky-500/15 text-sky-300 border border-sky-500/25 font-semibold"
+                                >
+                                  <Newspaper className="w-2.5 h-2.5" />
+                                  Berita
+                                </span>
+                              )}
                             </div>
                             <div className="text-[11px] text-zinc-500 truncate max-w-[110px] sm:max-w-[180px]">
                               {coin.name}
@@ -652,7 +741,7 @@ export const CoinRadar: React.FC<CoinRadarProps> = ({
                         <div className="flex flex-col items-end gap-1">
                           <div className="flex items-center gap-1.5">
                             <span
-                              className={`hidden sm:inline-block text-[10px] font-sans font-semibold px-1.5 py-0.5 rounded border ${liq.className}`}
+                              className={`text-[10px] font-sans font-bold px-1.5 py-0.5 rounded border ${liq.className}`}
                             >
                               {liq.label}
                             </span>
@@ -663,7 +752,11 @@ export const CoinRadar: React.FC<CoinRadarProps> = ({
 
                           <div className="w-24 sm:w-28 h-1.5 rounded-full bg-white/[0.06] overflow-hidden">
                             <div
-                              className="h-full rounded-full bg-gradient-to-r from-emerald-500 to-sky-400"
+                              className={`h-full rounded-full ${
+                                coin.volumeQuality === 'dump_trap'
+                                  ? 'bg-rose-500'
+                                  : 'bg-gradient-to-r from-emerald-500 to-sky-400'
+                              }`}
                               style={{ width: `${barWidthPct}%` }}
                             />
                           </div>
@@ -673,6 +766,12 @@ export const CoinRadar: React.FC<CoinRadarProps> = ({
                               ? `${formatCoinVolume(volBase)} ${coin.baseAsset}`
                               : '0 unit'}{' '}
                             {sharePct >= 0.01 ? `· ${sharePct.toFixed(2)}%` : ''}
+                            {dropFromHigh <= -15 ? (
+                              <span className="text-rose-400 font-semibold">
+                                {' '}
+                                · {dropFromHigh.toFixed(0)}% dr High
+                              </span>
+                            ) : null}
                           </div>
                         </div>
                       </td>
