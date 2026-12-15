@@ -87,7 +87,7 @@ export const BeginnerGuideModal: React.FC<BeginnerGuideModalProps> = ({
               3. Latihan Dulu di Tab &quot;Paper Trading&quot; &amp; Cek &quot;Kalkulator&quot;
             </div>
             <p className="text-zinc-400">
-              Gunakan saldo virtual <strong>Rp 400.000</strong> di tab{' '}
+              Gunakan saldo virtual <strong>Rp 500.000</strong> di tab{' '}
               <strong>Paper Trading</strong> untuk latihan beli-jual memakai harga live Indodax
               tanpa risiko. Sebelum transaksi nyata, cek <strong>Harga BEP</strong> di tab{' '}
               <strong>Kalkulator</strong> agar target profit Anda menutup biaya transaksi Indodax

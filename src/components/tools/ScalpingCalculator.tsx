@@ -24,7 +24,7 @@ export const ScalpingCalculator: React.FC<ScalpingCalculatorProps> = ({
   baseAsset,
   embedded = false,
 }) => {
-  const [capitalInput, setCapitalInput] = useState<string>('400000');
+  const [capitalInput, setCapitalInput] = useState<string>('500000');
   const [buyPriceInput, setBuyPriceInput] = useState<string>('');
   const [totalFeeInput, setTotalFeeInput] = useState<string>('0.51');
   const [syncLivePrice, setSyncLivePrice] = useState<boolean>(true);

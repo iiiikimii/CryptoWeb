@@ -1,6 +1,6 @@
 /**
  * Simulator Scalping (Paper Trading Mode) berbasis `localStorage`.
- * Tersimpan lokal dengan saldo virtual awal Rp 400.000, simulasi beli/jual harga live
+ * Tersimpan lokal dengan saldo virtual awal Rp 500.000, simulasi beli/jual harga live
  * otomatis potong fee Indodax (0,255% per sisi), Posisi Berjalan real-time, & Riwayat + Win Rate.
  */
 
@@ -55,7 +55,7 @@ interface PaperTradingState {
 }
 
 const STORAGE_KEY = 'indodax_paper_trading_v1';
-const INITIAL_BALANCE_IDR = 400_000;
+const INITIAL_BALANCE_IDR = 500_000;
 const PER_SIDE_FEE_RATE = 0.0051 / 2;
 
 const DEFAULT_STATE: PaperTradingState = {

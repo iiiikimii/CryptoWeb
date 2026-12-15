@@ -47,6 +47,7 @@ import { TokenAvatar } from '../common/TokenAvatar';
 interface ForecastRadarProps {
   forecast: ForecastResponse | null;
   newsCalls?: NewsCoinCall[];
+  userCapitalIdr?: number;
   selectedPair: string;
   isFavorite: (pair: string) => boolean;
   onSelectCoinWithTf: (pair: string, tf: TimeframeOption) => void;
@@ -56,7 +57,7 @@ interface ForecastRadarProps {
   onRefresh: () => void;
 }
 
-const SAMPLE_CAPITAL_IDR = 400_000;
+const DEFAULT_CAPITAL_IDR = 500_000;
 type HorizonFilter = 'all' | ForecastHorizonId;
 
 const HORIZON_FILTERS: { id: HorizonFilter; label: string }[] = [
@@ -69,6 +70,7 @@ const HORIZON_FILTERS: { id: HorizonFilter; label: string }[] = [
 export const ForecastRadar: React.FC<ForecastRadarProps> = ({
   forecast,
   newsCalls = [],
+  userCapitalIdr = DEFAULT_CAPITAL_IDR,
   selectedPair,
   isFavorite,
   onSelectCoinWithTf,
@@ -78,6 +80,13 @@ export const ForecastRadar: React.FC<ForecastRadarProps> = ({
   onRefresh,
 }) => {
   const [filter, setFilter] = useState<HorizonFilter>('all');
+
+  const safeCapital =
+    Number.isFinite(userCapitalIdr) && userCapitalIdr >= 10_000
+      ? userCapitalIdr
+      : DEFAULT_CAPITAL_IDR;
+  // Rekomendasi aman: pecah 50% per posisi (Rp 250 rb dari Rp 500 rb) agar tidak all-in
+  const safePerPositionIdr = Math.round(safeCapital * 0.5);
 
   const newsMap = useMemo(() => {
     const map = new Map<string, NewsCoinCall>();
@@ -128,9 +137,9 @@ export const ForecastRadar: React.FC<ForecastRadarProps> = ({
     const isUp = coin.change24hPercent >= 0;
     const matchedNews = newsMap.get(coin.pair);
 
-    const estNetTp1Idr = Math.round((SAMPLE_CAPITAL_IDR * coin.tp1NetPct) / 100);
-    const estNetTp2Idr = Math.round((SAMPLE_CAPITAL_IDR * coin.tp2NetPct) / 100);
-    const estSlIdr = Math.round((SAMPLE_CAPITAL_IDR * coin.slPct) / 100);
+    const estNetTp1Idr = Math.round((safePerPositionIdr * coin.tp1NetPct) / 100);
+    const estNetTp2Idr = Math.round((safePerPositionIdr * coin.tp2NetPct) / 100);
+    const estSlIdr = Math.round((safePerPositionIdr * coin.slPct) / 100);
 
     const horizonTheme =
       coin.horizonId === 'tomorrow'
@@ -353,7 +362,7 @@ export const ForecastRadar: React.FC<ForecastRadarProps> = ({
 
         <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/[0.06] text-xs">
           <span className="text-[11px] text-zinc-500">
-            Simulasi Rp 400 rb · Sudah potong fee Indodax 0,51%
+            Porsi aman 50% ({formatIdrAmount(safePerPositionIdr)} dr {formatIdrAmount(safeCapital)}) · Sudah potong fee 0,51%
           </span>
           <button
             type="button"
@@ -597,6 +606,94 @@ export const ForecastRadar: React.FC<ForecastRadarProps> = ({
                 </div>
               </div>
             </div>
+          </div>
+        )}
+
+        {/* Papan Ringkas 3 Horizon Real-Time: Menit · Jam · Harian (Esok Hari) */}
+        {forecast && (
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+            {(
+              [
+                {
+                  id: 'short' as const,
+                  title: '⚡ Horizon Menit (15–90m)',
+                  subtitle: 'Scalp cepat 15m · Maks 1–2x/hari',
+                  accent: 'border-amber-500/25',
+                },
+                {
+                  id: 'intraday' as const,
+                  title: '⏱️ Horizon Jam (2–8 Jam)',
+                  subtitle: 'Intraday 1H · MACD & BB Squeeze',
+                  accent: 'border-sky-500/25',
+                },
+                {
+                  id: 'tomorrow' as const,
+                  title: '🌅 Horizon Harian / Esok Hari',
+                  subtitle: 'Swing 4H & 1D · Higher-Low 10 Hari',
+                  accent: 'border-violet-500/25',
+                },
+              ] as const
+            ).map((slot) => {
+              const bestBuy = actionableBuys.find((c) => c.horizonId === slot.id) ?? null;
+              const closestWatch =
+                watchlistWait.find((c) => c.horizonId === slot.id) ?? watchlistWait[0] ?? null;
+
+              return (
+                <div
+                  key={slot.id}
+                  className={`rounded-xl border ${
+                    bestBuy ? 'border-emerald-500/40 bg-[#0F1B18]' : `${slot.accent} bg-[#0B0F17]`
+                  } p-3 space-y-1.5`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-white">{slot.title}</span>
+                    <span
+                      className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                        bestBuy
+                          ? 'bg-emerald-500 text-zinc-950'
+                          : 'bg-rose-500/15 text-rose-300 border border-rose-500/30'
+                      }`}
+                    >
+                      {bestBuy ? 'SIAP ANTRE LIMIT' : 'TAHAN RUPIAH'}
+                    </span>
+                  </div>
+                  <div className="text-[10px] text-zinc-500">{slot.subtitle}</div>
+
+                  {bestBuy ? (
+                    <div className="pt-1 space-y-1 text-xs">
+                      <div className="flex items-center justify-between font-mono">
+                        <span className="font-bold text-emerald-300">{bestBuy.symbol}</span>
+                        <span className="text-emerald-400 font-bold">
+                          TP1 +{bestBuy.tp1Pct.toFixed(1)}%
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-zinc-300 font-mono">
+                        Limit {formatIdrPrice(bestBuy.limitEntryPrice)} · SL{' '}
+                        {formatIdrPrice(bestBuy.slPrice)}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onSelectCoinWithTf(bestBuy.pair, bestBuy.recommendedChartTf)
+                        }
+                        className="w-full mt-1 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 text-[11px] font-bold transition-colors"
+                      >
+                        Buka Chart {bestBuy.symbol} →
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="pt-1 text-[11px] text-zinc-400 leading-snug">
+                      Belum ada koin lolos 6/6 gerbang.
+                      {closestWatch ? (
+                        <span className="block text-zinc-500 mt-0.5 truncate">
+                          Pantau terdekat: <strong>{closestWatch.symbol}</strong> ({closestWatch.gatesPassed}/6)
+                        </span>
+                      ) : null}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
         )}
 

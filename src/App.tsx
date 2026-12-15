@@ -32,6 +32,7 @@ import { MarketNewsHub } from './components/news/MarketNewsHub';
 import { CoinRadar } from './components/screener/CoinRadar';
 import { FavoritesBar } from './components/screener/FavoritesBar';
 import { PaperTradingSimulator } from './components/tools/PaperTradingSimulator';
+import { RiskShieldPanel } from './components/tools/RiskShieldPanel';
 import { ScalpingCalculator } from './components/tools/ScalpingCalculator';
 import { useCoinNews } from './hooks/useCoinNews';
 import { useFavorites } from './hooks/useFavorites';
@@ -43,6 +44,22 @@ import { SUPPORTED_COINS, type TimeframeOption } from './types/market';
 type MainView = 'studio' | 'picks' | 'news' | 'markets';
 type ExecutionTab = 'calculator' | 'paper';
 
+const USER_CAPITAL_KEY = 'indodax_user_capital_idr_v1';
+const DEFAULT_USER_CAPITAL_IDR = 500_000;
+
+function loadUserCapital(): number {
+  try {
+    const raw = window.localStorage.getItem(USER_CAPITAL_KEY);
+    if (!raw) return DEFAULT_USER_CAPITAL_IDR;
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) && parsed >= 10_000 && parsed <= 1_000_000_000
+      ? Math.round(parsed)
+      : DEFAULT_USER_CAPITAL_IDR;
+  } catch {
+    return DEFAULT_USER_CAPITAL_IDR;
+  }
+}
+
 export const App: React.FC = () => {
   const [selectedPair, setSelectedPair] = useState<string>('solidr');
   const [timeframe, setTimeframe] = useState<TimeframeOption>('1');
@@ -50,6 +67,16 @@ export const App: React.FC = () => {
   const [execTab, setExecTab] = useState<ExecutionTab>('calculator');
   const [isGuideOpen, setIsGuideOpen] = useState<boolean>(false);
   const [hasOpenPaperPosition, setHasOpenPaperPosition] = useState<boolean>(false);
+  const [userCapitalIdr, setUserCapitalIdr] = useState<number>(loadUserCapital);
+
+  const handleChangeUserCapital = (next: number) => {
+    setUserCapitalIdr(next);
+    try {
+      window.localStorage.setItem(USER_CAPITAL_KEY, String(next));
+    } catch {
+      // Abaikan error storage
+    }
+  };
 
   const searchInputRef = useRef<HTMLInputElement>(null);
   const { favorites, toggleFavorite, isFavorite } = useFavorites();
@@ -346,6 +373,7 @@ export const App: React.FC = () => {
               pair={selectedPair}
               symbol={market?.symbol ?? activeCoin.symbol}
               livePrice={market?.lastPrice ?? 0}
+              userCapitalIdr={userCapitalIdr}
               onOpenNewsTab={() => {
                 setMainView('news');
                 window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -455,10 +483,16 @@ export const App: React.FC = () => {
         )}
 
         {mainView === 'picks' && (
-          <div className="space-y-8">
+          <div className="space-y-6">
+            <RiskShieldPanel
+              capitalIdr={userCapitalIdr}
+              onChangeCapitalIdr={handleChangeUserCapital}
+            />
+
             <ForecastRadar
               forecast={forecast}
               newsCalls={news?.coinCalls ?? []}
+              userCapitalIdr={userCapitalIdr}
               selectedPair={selectedPair}
               isFavorite={isFavorite}
               onSelectCoinWithTf={handleSelectCoinWithTf}

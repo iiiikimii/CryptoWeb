@@ -34,6 +34,7 @@ interface TradeAdvisorCardProps {
   pair: string;
   symbol: string;
   livePrice: number;
+  userCapitalIdr?: number;
   onOpenNewsTab: () => void;
 }
 
@@ -47,7 +48,7 @@ interface LockedTrade {
   lockedAt: number;
 }
 
-const SAMPLE_CAPITAL_IDR = 400_000;
+const DEFAULT_SAMPLE_CAPITAL_IDR = 500_000;
 const LOCKED_TRADE_KEY = 'indodax_locked_trade_plan_v1';
 
 function readLockedTrade(): LockedTrade | null {
@@ -97,6 +98,7 @@ export const TradeAdvisorCard: React.FC<TradeAdvisorCardProps> = ({
   pair,
   symbol,
   livePrice,
+  userCapitalIdr = DEFAULT_SAMPLE_CAPITAL_IDR,
   onOpenNewsTab,
 }) => {
   const [nowSec, setNowSec] = useState(() => Math.floor(Date.now() / 1000));
@@ -200,14 +202,18 @@ export const TradeAdvisorCard: React.FC<TradeAdvisorCardProps> = ({
         ? 'text-rose-400'
         : 'text-zinc-300';
 
-  // Estimasi profit & rugi bersih Rupiah pada contoh modal Rp 400.000
+  // Estimasi profit & rugi bersih Rupiah berdasarkan modal pengguna (default Rp 500.000)
+  const sampleCapital =
+    Number.isFinite(userCapitalIdr) && userCapitalIdr >= 10_000
+      ? userCapitalIdr
+      : DEFAULT_SAMPLE_CAPITAL_IDR;
   const estNetTp1Idr =
     typeof advisor.realisticTp1NetPct === 'number'
-      ? (SAMPLE_CAPITAL_IDR * advisor.realisticTp1NetPct) / 100
+      ? (sampleCapital * advisor.realisticTp1NetPct) / 100
       : null;
   const estSlIdr =
     typeof advisor.realisticSlPct === 'number'
-      ? -(SAMPLE_CAPITAL_IDR * (advisor.realisticSlPct + 0.51)) / 100
+      ? -(sampleCapital * (advisor.realisticSlPct + 0.51)) / 100
       : null;
 
   const secsToNextClose =
@@ -372,7 +378,7 @@ export const TradeAdvisorCard: React.FC<TradeAdvisorCardProps> = ({
               {estNetTp1Idr !== null && (
                 <span className="text-zinc-400 font-sans">
                   {' '}
-                  · {formatIdrAmount(estNetTp1Idr, true)} /400rb
+                  · {formatIdrAmount(estNetTp1Idr, true)} /{Math.round(sampleCapital / 1000)}rb
                 </span>
               )}
             </div>
@@ -403,7 +409,7 @@ export const TradeAdvisorCard: React.FC<TradeAdvisorCardProps> = ({
               {estSlIdr !== null && (
                 <span className="text-zinc-400 font-sans">
                   {' '}
-                  · {formatIdrAmount(estSlIdr, true)} /400rb
+                  · {formatIdrAmount(estSlIdr, true)} /{Math.round(sampleCapital / 1000)}rb
                 </span>
               )}
             </div>
