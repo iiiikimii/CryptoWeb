@@ -311,6 +311,25 @@ export const CoinRadar: React.FC<CoinRadarProps> = ({
     isFavorite,
   ]);
 
+  const healthyVolumeCount = useMemo(() => {
+    return coins.filter((c) => {
+      const dropFromHigh =
+        typeof c.dropFromHighPct === 'number'
+          ? c.dropFromHighPct
+          : c.high24h > 0 && c.lastPrice < c.high24h
+            ? ((c.lastPrice - c.high24h) / c.high24h) * 100
+            : 0;
+      return (
+        !STABLE_BASES.has(c.baseAsset.toLowerCase()) &&
+        c.volume24hIdr >= 500_000_000 &&
+        c.change24hPercent >= 0 &&
+        c.change24hPercent < 18 &&
+        dropFromHigh > -12 &&
+        (c.spreadPct ?? 0) <= 0.45
+      );
+    }).length;
+  }, [coins]);
+
   const displayedCoins = filteredCoins.slice(0, visibleCount);
   const remainingCount = Math.max(0, filteredCoins.length - displayedCoins.length);
 
@@ -322,7 +341,7 @@ export const CoinRadar: React.FC<CoinRadarProps> = ({
     },
     {
       id: 'volume_healthy',
-      label: 'Volume Sehat (Anti-Dump)',
+      label: `Volume Sehat (Anti-Dump) (${healthyVolumeCount})`,
       icon: <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />,
     },
     {
@@ -612,10 +631,42 @@ export const CoinRadar: React.FC<CoinRadarProps> = ({
                 </tr>
               ) : displayedCoins.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="py-12 text-center text-zinc-500 text-sm">
-                    {activeTab === 'favorites'
-                      ? 'Belum ada koin favorit. Klik ikon bintang pada koin yang Anda sukai.'
-                      : `Tidak ditemukan koin yang cocok dengan "${searchQuery}".`}
+                  <td colSpan={9} className="py-10 px-6 text-center">
+                    {activeTab === 'volume_healthy' && !searchQuery.trim() ? (
+                      <div className="max-w-xl mx-auto space-y-2.5">
+                        <div className="text-sm font-bold text-amber-300">
+                          🛡️ 0 Koin Lolos Filter Volume Sehat (Anti-Dump) Saat Ini
+                        </div>
+                        <p className="text-xs text-zinc-400 leading-relaxed">
+                          Artinya mayoritas pasar Indodax sedang <strong>merah/turun</strong>, atau
+                          koin yang sedang hijau memiliki <strong>spread terlalu lebar (&gt; 0,45%)</strong>{' '}
+                          maupun sudah terbang ekstrem (&ge; +18%). Filter ini sengaja menyaring ketat
+                          (non-stablecoin, Vol &ge; Rp 500 Jt, hijau 0%–18%, tidak rontok dari High 24j,
+                          spread &le; 0,45%) agar Anda <strong>menahan Rupiah</strong> dan tidak
+                          terjebak koin dump.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => handleSelectTab('volume_desc')}
+                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-white/[0.07] hover:bg-white/[0.14] text-xs font-semibold text-white transition-colors"
+                        >
+                          <ArrowDownWideNarrow className="w-3.5 h-3.5" />
+                          <span>Lihat Semua Koin (Volume Terbanyak → Terkecil)</span>
+                        </button>
+                      </div>
+                    ) : activeTab === 'favorites' ? (
+                      <span className="text-zinc-500 text-sm">
+                        Belum ada koin favorit. Klik ikon bintang pada koin yang Anda sukai.
+                      </span>
+                    ) : searchQuery.trim() ? (
+                      <span className="text-zinc-500 text-sm">
+                        Tidak ditemukan koin yang cocok dengan &quot;{searchQuery}&quot;.
+                      </span>
+                    ) : (
+                      <span className="text-zinc-500 text-sm">
+                        Belum ada koin yang memenuhi filter ini saat ini.
+                      </span>
+                    )}
                   </td>
                 </tr>
               ) : (
