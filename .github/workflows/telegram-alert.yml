@@ -13,7 +13,11 @@ on:
   workflow_dispatch:
     inputs:
       test_mode:
-        description: 'Kirim pesan uji coba Telegram sekarang? (true/false)'
+        description: 'Kirim pesan uji + info Pasar Open sekarang? (true/false)'
+        required: false
+        default: 'false'
+      session_now:
+        description: 'Kirim laporan Pasar Dunia OPEN & Penguat Buy sekarang? (true/false)'
         required: false
         default: 'false'
 
@@ -26,6 +30,7 @@ jobs:
           APP_URL: ${{ secrets.VERCEL_APP_URL }}
           CRON_SECRET: ${{ secrets.ALERT_CRON_SECRET }}
           TEST_MODE: ${{ github.event.inputs.test_mode }}
+          SESSION_NOW: ${{ github.event.inputs.session_now }}
         run: |
           if [ -z "$APP_URL" ] || [ -z "$CRON_SECRET" ]; then
             echo "Secret VERCEL_APP_URL atau ALERT_CRON_SECRET belum diatur di GitHub Secrets. Dilewati dengan aman."
@@ -35,6 +40,8 @@ jobs:
           QUERY=""
           if [ "$TEST_MODE" = "true" ]; then
             QUERY="?test=1"
+          elif [ "$SESSION_NOW" = "true" ]; then
+            QUERY="?session=1"
           fi
           curl --fail-with-body --silent --show-error --max-time 25 \
             -X POST \

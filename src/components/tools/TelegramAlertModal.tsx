@@ -16,6 +16,7 @@ import {
   ExternalLink,
   Eye,
   EyeOff,
+  Globe2,
   Lock,
   Send,
   ShieldAlert,
@@ -27,6 +28,7 @@ import {
   Zap,
 } from 'lucide-react';
 import {
+  getCurrentlyOpenWibSessions,
   maskChatId,
   playInstantAlertChime,
   type ServerTelegramStatus,
@@ -56,6 +58,7 @@ interface TelegramAlertModalProps {
     chatId: string,
     botToken: string
   ) => Promise<{ ok: boolean; message: string; latencyMs?: number }>;
+  onSendSessionNow: () => Promise<{ ok: boolean; message: string; latencyMs?: number }>;
 }
 
 const BOTFATHER_LINK = 'https://t.me/BotFather';
@@ -76,6 +79,7 @@ export const TelegramAlertModal: React.FC<TelegramAlertModalProps> = ({
   onToggleSoundEnabled,
   onClearTgConfig,
   onSendTestTg,
+  onSendSessionNow,
 }) => {
   const [chatIdInput, setChatIdInput] = useState<string>(tgConfig.chatId);
   const [botTokenInput, setBotTokenInput] = useState<string>(tgConfig.botToken);
@@ -128,6 +132,15 @@ export const TelegramAlertModal: React.FC<TelegramAlertModalProps> = ({
     setStatusMsg(
       `${res.message}${speedInfo} Pengingat otomatis aktif & tersimpan privat hanya di perangkat ini.`
     );
+  };
+
+  const handleSendSessionNow = async () => {
+    setStatusKind('sending');
+    setStatusMsg('Mengambil data Pasar Dunia OPEN & Penguat Buy live Indodax...');
+    const res = await onSendSessionNow();
+    setStatusKind(res.ok ? 'ok' : 'err');
+    const speedInfo = res.latencyMs ? ` (${res.latencyMs} ms)` : '';
+    setStatusMsg(`${res.message}${speedInfo}`);
   };
 
   const handleClear = () => {
@@ -192,7 +205,16 @@ export const TelegramAlertModal: React.FC<TelegramAlertModalProps> = ({
                 </div>
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleSendSessionNow}
+                  disabled={statusKind === 'sending'}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/35 text-emerald-300 font-bold text-[11px] disabled:opacity-50"
+                >
+                  <Globe2 className="w-3.5 h-3.5" />
+                  <span>Kirim Pasar Open</span>
+                </button>
                 <button
                   type="button"
                   onClick={onToggleTgEnabled}
@@ -216,6 +238,41 @@ export const TelegramAlertModal: React.FC<TelegramAlertModalProps> = ({
               </div>
             </div>
           )}
+
+          {/* Ringkasan Pasar Dunia OPEN Realtime (WIB) */}
+          <div className="rounded-xl border border-emerald-500/25 bg-[#0C1419] px-4 py-3 space-y-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-emerald-300 font-bold text-xs">
+                <Globe2 className="w-4 h-4" />
+                <span>Pasar Dunia Sedang OPEN Saat Ini (WIB)</span>
+              </div>
+              <span className="text-[10px] font-semibold text-zinc-400">
+                Auto-kirim saat buka: 07:00 · 14:00 · 20:30 WIB
+              </span>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {getCurrentlyOpenWibSessions().length > 0 ? (
+                getCurrentlyOpenWibSessions().map((sess) => (
+                  <span
+                    key={sess}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-[11px] font-semibold text-emerald-200"
+                  >
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                    {sess}
+                  </span>
+                ))
+              ) : (
+                <span className="text-[11px] text-zinc-400">
+                  Sesi Subuh Tenang (03:00–07:00 WIB) — pasar saham global tutup, likuiditas crypto tipis.
+                </span>
+              )}
+            </div>
+            <p className="text-[11px] text-zinc-400">
+              Setiap notifikasi Telegram otomatis melampirkan <strong>pasar yang sedang OPEN</strong> +{' '}
+              <strong>Top 3 koin penguat Buy live Indodax</strong> (hanya hijau sehat &amp; volume besar,
+              anti jebakan volume merah).
+            </p>
+          </div>
 
           {/* FORM OTOMATIS MULTI-PENGGUNA TELEGRAM BOT */}
           <div className="rounded-xl border border-white/[0.09] bg-[#0B0F17] p-4 space-y-3.5">

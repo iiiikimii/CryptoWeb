@@ -157,6 +157,7 @@ export const App: React.FC = () => {
     toggleSoundEnabled: toggleTgSoundEnabled,
     clearConfig: clearTgConfig,
     sendTestAlert: sendTestTg,
+    sendSessionSnapshotNow: sendTgSessionNow,
   } = useTelegramAlerts(forecast);
 
   const activeCoin = useMemo(() => {
@@ -698,6 +699,7 @@ export const App: React.FC = () => {
         onToggleSoundEnabled={toggleTgSoundEnabled}
         onClearTgConfig={clearTgConfig}
         onSendTestTg={sendTestTg}
+        onSendSessionNow={sendTgSessionNow}
       />
 
       <footer className="border-t border-white/[0.05] py-4 pb-24 md:pb-4 px-4">

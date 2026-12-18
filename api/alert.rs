@@ -2,6 +2,7 @@
 //! Mendukung 2 jalur aman tanpa database:
 //! 1. **Jalur Cron 24 Jam Pemilik (`Authorization: Bearer <ALERT_CRON_SECRET>`)**:
 //!    Membaca `TELEGRAM_BOT_TOKEN` & `TELEGRAM_CHAT_ID` dari Vercel Env Vars (verifikasi constant-time).
+//!    Otomatis mengirim notifikasi saat Sesi Pasar Dunia OPEN + Koin Penguat Buy & Sinyal Buy 6/6.
 //! 2. **Jalur Multi-Pengguna di Website (`POST` JSON `{ chatId, botToken?, mode }`)**:
 //!    - Wajib Same-Origin (`Origin` cocok dengan `Host`, anti-CSRF & anti-abuse situs luar)
 //!    - Tanpa nomor HP, Zero-Storage, Zero-Log, & ukuran body dibatasi ketat (`<= 512` byte)
@@ -10,7 +11,7 @@
 use http_body_util::BodyExt;
 use rust_engine::alert::{
     constant_time_eq, dispatch_telegram_alert, get_server_bot_status, run_owner_env_alert_check,
-    TelegramAlertRequest,
+    TelegramAlertRequest, TelegramDispatchMode,
 };
 use rust_engine::parse_query_params;
 use serde_json::json;
@@ -96,8 +97,14 @@ async fn handler(req: Request) -> Result<Response<ResponseBody>, Error> {
                 );
             }
             let params = parse_query_params(req.uri().query());
-            let is_test = params.get("test").map(|v| v == "1").unwrap_or(false);
-            return match run_owner_env_alert_check(is_test).await {
+            let mode = if params.get("test").map(|v| v == "1").unwrap_or(false) {
+                TelegramDispatchMode::Test
+            } else if params.get("session").map(|v| v == "1").unwrap_or(false) {
+                TelegramDispatchMode::SessionSnapshot
+            } else {
+                TelegramDispatchMode::RealtimeSignal
+            };
+            return match run_owner_env_alert_check(mode).await {
                 Ok(res) => json_response(200, serde_json::to_string(&res)?),
                 Err(e) => json_response(502, json!({ "error": e.0 }).to_string()),
             };
@@ -158,13 +165,18 @@ async fn handler(req: Request) -> Result<Response<ResponseBody>, Error> {
         return json_response(200, serde_json::to_string(&status)?);
     }
 
-    let is_test = payload.mode.eq_ignore_ascii_case("test");
-    if !is_test && !payload.mode.eq_ignore_ascii_case("signal") {
+    let mode = if payload.mode.eq_ignore_ascii_case("test") {
+        TelegramDispatchMode::Test
+    } else if payload.mode.eq_ignore_ascii_case("session") {
+        TelegramDispatchMode::SessionSnapshot
+    } else if payload.mode.eq_ignore_ascii_case("signal") {
+        TelegramDispatchMode::RealtimeSignal
+    } else {
         return json_response(
             400,
             json!({ "error": "Mode notifikasi tidak dikenal" }).to_string(),
         );
-    }
+    };
 
     let token_opt = if payload.bot_token.trim().is_empty() {
         None
@@ -172,7 +184,7 @@ async fn handler(req: Request) -> Result<Response<ResponseBody>, Error> {
         Some(payload.bot_token.as_str())
     };
 
-    match dispatch_telegram_alert(&payload.chat_id, token_opt, is_test).await {
+    match dispatch_telegram_alert(&payload.chat_id, token_opt, mode).await {
         Ok(res) => json_response(200, serde_json::to_string(&res)?),
         Err(e) => {
             let status = if e.0.contains("Tunggu ") { 429 } else { 400 };
