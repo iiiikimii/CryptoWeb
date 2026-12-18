@@ -227,7 +227,7 @@ export const TelegramAlertModal: React.FC<TelegramAlertModalProps> = ({
                 <span>Pasar Dunia Sedang OPEN (Pengiriman 100% Otomatis)</span>
               </div>
               <span className="text-[10px] font-semibold text-zinc-400">
-                Auto-kirim jam buka: 07:00 · 14:00 · 20:30 WIB
+                Buka: 07:00 · 14:00 · 20:30 | Tutup: 15:00 · 22:00 · 03:00 WIB
               </span>
             </div>
             <div className="flex flex-wrap gap-1.5">
@@ -248,11 +248,10 @@ export const TelegramAlertModal: React.FC<TelegramAlertModalProps> = ({
               )}
             </div>
             <p className="text-[11px] text-zinc-400 leading-relaxed">
-              <strong>100% Sinkron Website &amp; 2 Bubble Terpisah!</strong> Bot otomatis mengirim:{' '}
-              <strong>(1) Bubble Pasar Open</strong> tepat jam buka Asia, Eropa/London, &amp; Wall
-              Street + Top 3 penguat likuiditas, dan <strong>(2) Bubble Saran Buy Resmi</strong>{' '}
-              HANYA bila ada koin lulus ketat <strong>6/6 Gerbang Anti-Minus</strong> di website
-              (tidak akan pernah mengirim Saran Buy yang tidak ada di website!).
+              <strong>100% Sinkron Website &amp; Bubble Terpisah!</strong> Bot otomatis mengirim:{' '}
+              <strong>(1) Bubble Pasar Buka/Tutup</strong> tepat jam buka &amp; tutup Asia, Eropa/London,
+              &amp; Wall Street, dan <strong>(2) Bubble Saran Buy Resmi</strong> HANYA bila ada koin
+              lulus ketat <strong>6/6 Gerbang Anti-Minus</strong> di website.
             </p>
           </div>
 

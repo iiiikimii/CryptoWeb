@@ -25,6 +25,8 @@ static ALERT_HTTP: OnceLock<Client> = OnceLock::new();
 static ALERT_COOLDOWN: OnceLock<Mutex<HashMap<u64, i64>>> = OnceLock::new();
 /// Cooldown anti-spam notifikasi Sesi Pasar Baru Open — maks 1 pesan per (user, hari WIB, sesi).
 static SESSION_OPEN_COOLDOWN: OnceLock<Mutex<HashMap<u64, i64>>> = OnceLock::new();
+/// Cooldown anti-spam notifikasi Sesi Pasar Baru Tutup — maks 1 pesan per (user, hari WIB, sesi).
+static SESSION_CLOSE_COOLDOWN: OnceLock<Mutex<HashMap<u64, i64>>> = OnceLock::new();
 /// Rate-limit permintaan tes/cek on-demand berbasis HASH SATU-ARAH — maks 1 klik/15 detik per pengguna.
 static TEST_RATE_LIMIT: OnceLock<Mutex<HashMap<u64, i64>>> = OnceLock::new();
 
@@ -41,7 +43,9 @@ struct GlobalSessionDef {
     hours_label: &'static str,
     start_min_wib: u32,
     end_min_wib: u32, // boleh > 1440 bila melewati tengah malam (03:00 WIB = 1620)
+    close_min_wib: u32, // menit 0..1439 jam tutup resmi WIB
     impact_note: &'static str,
+    close_note: &'static str,
     focus_pairs: &'static [&'static str],
 }
 
@@ -54,7 +58,9 @@ const GLOBAL_SESSIONS: &[GlobalSessionDef] = &[
         hours_label: "07:00–15:00 WIB",
         start_min_wib: 7 * 60,
         end_min_wib: 15 * 60,
+        close_min_wib: 15 * 60,
         impact_note: "Reset candle harian & arus akumulasi trader Asia",
+        close_note: "Arus transaksi sesi Asia berakhir — evaluasi posisi terbuka & ikuti arah sesi Eropa.",
         focus_pairs: &[
             "btcidr", "ethidr", "xrpidr", "bnbidr", "solidr", "trxidr", "tonidr", "suiidr",
             "dogeidr", "adaidr",
@@ -68,7 +74,9 @@ const GLOBAL_SESSIONS: &[GlobalSessionDef] = &[
         hours_label: "14:00–22:00 WIB",
         start_min_wib: 14 * 60,
         end_min_wib: 22 * 60,
+        close_min_wib: 22 * 60,
         impact_note: "Lonjakan volume institusi Eropa & breakout tren harian",
+        close_note: "Likuiditas Eropa selesai — volatilitas kini sepenuhnya dipimpin sesi Wall Street AS.",
         focus_pairs: &[
             "btcidr", "ethidr", "solidr", "xrpidr", "linkidr", "adaidr", "avaxidr", "arbidr",
             "bnbidr", "suiidr",
@@ -82,7 +90,9 @@ const GLOBAL_SESSIONS: &[GlobalSessionDef] = &[
         hours_label: "20:30–03:00 WIB",
         start_min_wib: 20 * 60 + 30,
         end_min_wib: 27 * 60,
+        close_min_wib: 3 * 60,
         impact_note: "Volatilitas tertinggi dari dana ETF & pasar saham AS",
+        close_note: "Wall Street tutup — masuk Sesi Subuh Tenang (volume tipis, waspadai spread melebar & amankan SL).",
         focus_pairs: &[
             "btcidr", "ethidr", "solidr", "xrpidr", "dogeidr", "avaxidr", "linkidr", "suiidr",
             "hbaridr", "ltcidr",
@@ -96,7 +106,9 @@ const GLOBAL_SESSIONS: &[GlobalSessionDef] = &[
         hours_label: "20:30–22:00 WIB",
         start_min_wib: 20 * 60 + 30,
         end_min_wib: 22 * 60,
+        close_min_wib: 22 * 60,
         impact_note: "Likuiditas puncak harian & spread paling tipis untuk scalping",
+        close_note: "Jam puncak volume London + NY berakhir — kurangi ukuran scalping & amankan profit.",
         focus_pairs: &[
             "btcidr", "ethidr", "solidr", "xrpidr", "dogeidr", "bnbidr", "suiidr", "pepeidr",
         ],
@@ -311,6 +323,11 @@ fn is_session_open_wib(s: &GlobalSessionDef, minutes_of_day: u32) -> bool {
 /// Jendela 15 menit (0–14 menit setelah jam buka WIB) agar tahan keterlambatan cron GitHub Actions.
 fn is_session_just_opened(s: &GlobalSessionDef, minutes_of_day: u32) -> bool {
     minutes_of_day >= s.start_min_wib && minutes_of_day <= s.start_min_wib + 14
+}
+
+/// Jendela 15 menit (0–14 menit setelah jam tutup WIB: 15:00 Asia, 22:00 Eropa/Overlap, 03:00 AS).
+fn is_session_just_closed(s: &GlobalSessionDef, minutes_of_day: u32) -> bool {
+    minutes_of_day >= s.close_min_wib && minutes_of_day <= s.close_min_wib + 14
 }
 
 fn active_sessions_wib(minutes_of_day: u32) -> Vec<&'static GlobalSessionDef> {
@@ -755,6 +772,26 @@ pub async fn dispatch_telegram_alert(
         }
     }
 
+    // 1b. Cek Sesi Pasar Dunia yang BARU SAJA TUTUP (15:00 Asia, 22:00 Eropa/Overlap, 03:00 AS WIB)
+    let mut newly_closed_sessions: Vec<&GlobalSessionDef> = Vec::new();
+    if let Ok(guard) = SESSION_CLOSE_COOLDOWN
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+    {
+        for s in GLOBAL_SESSIONS {
+            if !is_session_just_closed(s, minutes_of_day) {
+                continue;
+            }
+            let sess_key = hash_key(&format!("{}:{}:close:{}", chat_hash, wib_day, s.id));
+            if let Some(&last_ts) = guard.get(&sess_key) {
+                if now - last_ts < SESSION_COOLDOWN_SECS {
+                    continue;
+                }
+            }
+            newly_closed_sessions.push(s);
+        }
+    }
+
     // 2. Cek koin baru lulus ketat 6/6 Gerbang Anti-Minus (`forecast.actionable_buys`)
     let mut fresh_buys: Vec<ForecastCoin> = Vec::new();
     let mut skipped_cooldown = 0usize;
@@ -774,7 +811,8 @@ pub async fn dispatch_telegram_alert(
         }
     }
 
-    if fresh_buys.is_empty() && newly_opened_sessions.is_empty() {
+    if fresh_buys.is_empty() && newly_opened_sessions.is_empty() && newly_closed_sessions.is_empty()
+    {
         return Ok(AlertCheckResult {
             sent: false,
             sent_count: 0,
@@ -782,7 +820,7 @@ pub async fn dispatch_telegram_alert(
             open_sessions: open_session_names,
             skipped_cooldown,
             market_regime: regime,
-            message: "0 Saran Buy Resmi 6/6 baru & belum ada pergantian jam buka sesi pasar — standby."
+            message: "0 Saran Buy Resmi 6/6 baru & belum ada pergantian jam buka/tutup sesi pasar — standby."
                 .to_string(),
             checked_at: now,
         });
@@ -831,6 +869,80 @@ pub async fn dispatch_telegram_alert(
             }
             for s in &newly_opened_sessions {
                 let sess_key = hash_key(&format!("{}:{}:{}", chat_hash, wib_day, s.id));
+                guard.insert(sess_key, now);
+            }
+        }
+    }
+
+    // BUBBLE 1B: Khusus ALARM PASAR DUNIA TUTUP (Terpisah dari Bubble Open & Saran Buy!)
+    if !newly_closed_sessions.is_empty() {
+        let joined: Vec<&str> = newly_closed_sessions.iter().map(|s| s.name).collect();
+        let mut closed_lines: Vec<String> = Vec::new();
+        for s in &newly_closed_sessions {
+            closed_lines.push(format!(
+                "• {} <b>{}</b> (<code>{}</code>)\n  <i>{}</i>",
+                s.emoji,
+                escape_html(s.name),
+                escape_html(s.hours_label),
+                escape_html(s.close_note)
+            ));
+        }
+
+        let remaining_open_lines = if open_sessions.is_empty() {
+            "• 🌙 <b>Sesi Subuh Tenang</b> (<code>03:00–07:00 WIB</code>) — Semua sesi pasar saham dunia tutup, likuiditas crypto tipis."
+                .to_string()
+        } else {
+            open_sessions
+                .iter()
+                .map(|s| {
+                    format!(
+                        "• {} <b>{}</b> masih OPEN (<code>{}</code>)",
+                        s.emoji,
+                        escape_html(s.name),
+                        escape_html(s.hours_label)
+                    )
+                })
+                .collect::<Vec<String>>()
+                .join("\n")
+        };
+
+        let close_bubble = format!(
+            "🔔 <b>{} RESMI TUTUP!</b>\n\
+            <i>⏰ {:02}:{:02} WIB · Sentimen Indodax: {} ({}% Hijau)</i>\n\
+            ━━━━━━━━━━━━━━━━━━\n\n\
+            🛑 <b>Sesi yang Baru Ditutup:</b>\n\
+            {}\n\n\
+            🌐 <b>Status Pasar Saat Ini:</b>\n\
+            {}\n\n\
+            ━━━━━━━━━━━━━━━━━━\n\
+            🛡️ <i>Evaluasi posisi terbuka Anda — amankan profit atau geser SL ke titik impas (BEP) sebelum volume berubah.</i>\n\
+            🔗 <a href=\"{}\">Buka Dashboard IndodaxPulse</a>",
+            escape_html(&joined.join(" + ").to_ascii_uppercase()),
+            wib_h,
+            wib_m,
+            escape_html(&regime),
+            forecast.market_health.indodax_green_pct,
+            closed_lines.join("\n"),
+            remaining_open_lines,
+            DASHBOARD_URL
+        );
+
+        send_telegram_message_html(&bot_token, &chat_id, &close_bubble).await?;
+        bubbles_sent += 1;
+
+        for s in &newly_closed_sessions {
+            alerted_pairs.push(format!("CLOSE:{}", s.id.to_ascii_uppercase()));
+        }
+
+        if let Ok(mut guard) = SESSION_CLOSE_COOLDOWN
+            .get_or_init(|| Mutex::new(HashMap::new()))
+            .lock()
+        {
+            if guard.len() > 512 {
+                guard.clear();
+            }
+            for s in &newly_closed_sessions {
+                let sess_key = hash_key(&format!("{}:{}:close:{}", chat_hash, wib_day, s.id));
                 guard.insert(sess_key, now);
             }
         }

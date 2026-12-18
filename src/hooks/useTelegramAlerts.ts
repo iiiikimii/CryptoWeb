@@ -57,22 +57,25 @@ export function maskChatId(chatId: string): string {
   return `${clean.slice(0, 3)}***${clean.slice(-3)}`;
 }
 
-/** Menghitung sesi pasar dunia yang baru saja OPEN (0–14 menit setelah jam buka WIB). */
-function getNewlyOpenedWibSessionKeys(): { dayKey: string; openedIds: string[] } {
+/** Menghitung sesi pasar dunia yang baru saja OPEN (07:00, 14:00, 20:30) atau TUTUP (15:00, 22:00, 03:00 WIB). */
+function getNewlyChangedWibSessionKeys(): { dayKey: string; eventKeys: string[] } {
   const wibMs = Date.now() + 7 * 3600 * 1000;
   const wibDate = new Date(wibMs);
   const dayKey = `${wibDate.getUTCFullYear()}-${wibDate.getUTCMonth() + 1}-${wibDate.getUTCDate()}`;
   const mins = wibDate.getUTCHours() * 60 + wibDate.getUTCMinutes();
 
-  const windows: Array<{ id: string; start: number }> = [
-    { id: 'asia', start: 7 * 60 },
-    { id: 'london', start: 14 * 60 },
-    { id: 'ny', start: 20 * 60 + 30 },
+  const events: Array<{ key: string; minute: number }> = [
+    { key: 'open:asia', minute: 7 * 60 },
+    { key: 'open:london', minute: 14 * 60 },
+    { key: 'open:ny', minute: 20 * 60 + 30 },
+    { key: 'close:asia', minute: 15 * 60 },
+    { key: 'close:london', minute: 22 * 60 },
+    { key: 'close:ny', minute: 3 * 60 },
   ];
-  const openedIds = windows
-    .filter((w) => mins >= w.start && mins <= w.start + 14)
-    .map((w) => `${dayKey}:${w.id}`);
-  return { dayKey, openedIds };
+  const eventKeys = events
+    .filter((ev) => mins >= ev.minute && mins <= ev.minute + 14)
+    .map((ev) => `${dayKey}:${ev.key}`);
+  return { dayKey, eventKeys };
 }
 
 /** Mengembalikan nama Sesi Pasar Dunia yang sedang OPEN saat ini (WIB) untuk badge UI. */
@@ -418,7 +421,7 @@ export function useTelegramAlerts(forecast: ForecastResponse | null) {
     triggerAutoSignalPush('Saran Buy Resmi 6/6');
   }, [forecast, triggerAutoSignalPush]);
 
-  // 2. OTOMATIS kirim begitu Sesi Pasar Dunia baru OPEN (07:00 Asia · 14:00 Eropa · 20:30 AS/Overlap WIB)
+  // 2. OTOMATIS kirim saat Sesi Pasar Dunia baru OPEN (07:00, 14:00, 20:30) atau TUTUP (15:00, 22:00, 03:00 WIB)
   useEffect(() => {
     const canSendTelegram =
       config.enabled &&
@@ -426,20 +429,20 @@ export function useTelegramAlerts(forecast: ForecastResponse | null) {
       (Boolean(config.botToken) || serverBotStatus.serverBotConfigured);
     if (!canSendTelegram && !config.soundEnabled) return;
 
-    const checkSessionOpen = () => {
-      const { openedIds } = getNewlyOpenedWibSessionKeys();
-      if (openedIds.length === 0) return;
+    const checkSessionEvents = () => {
+      const { eventKeys } = getNewlyChangedWibSessionKeys();
+      if (eventKeys.length === 0) return;
 
       const sentList = readSentSessions();
-      const freshSessions = openedIds.filter((k) => !sentList.includes(k));
-      if (freshSessions.length === 0) return;
+      const freshEvents = eventKeys.filter((k) => !sentList.includes(k));
+      if (freshEvents.length === 0) return;
 
-      saveSentSessions([...sentList, ...freshSessions]);
-      triggerAutoSignalPush('Pasar Dunia OPEN');
+      saveSentSessions([...sentList, ...freshEvents]);
+      triggerAutoSignalPush('Pasar Dunia Buka/Tutup');
     };
 
-    checkSessionOpen();
-    const id = window.setInterval(checkSessionOpen, 20_000);
+    checkSessionEvents();
+    const id = window.setInterval(checkSessionEvents, 20_000);
     return () => window.clearInterval(id);
   }, [
     config.enabled,
