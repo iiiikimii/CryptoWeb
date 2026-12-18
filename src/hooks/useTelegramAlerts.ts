@@ -177,6 +177,7 @@ export function useTelegramAlerts(
   const [lastAlertStatus, setLastAlertStatus] = useState<string | null>(null);
   const sentMapRef = useRef<Map<string, number>>(new Map());
   const inFlightRef = useRef<boolean>(false);
+  const pendingLabelRef = useRef<string | null>(null);
 
   const refreshServerBotStatus = useCallback(async () => {
     try {
@@ -336,7 +337,7 @@ export function useTelegramAlerts(
     []
   );
 
-  // Pengirim otomatis terpusat (mencegah double-send bila dua pemicu aktif bersamaan)
+  // Pengirim otomatis terpusat dengan antrean (tidak pernah menjatuhkan sinyal bila 2 pemicu datang bersamaan)
   const triggerAutoSignalPush = useCallback(
     (label: string) => {
       const canSendTelegram =
@@ -347,31 +348,46 @@ export function useTelegramAlerts(
       if (config.soundEnabled) {
         playInstantAlertChime();
       }
-      if (!canSendTelegram || inFlightRef.current) return;
+      if (!canSendTelegram) return;
+      if (inFlightRef.current) {
+        pendingLabelRef.current = label;
+        return;
+      }
 
-      inFlightRef.current = true;
-      fetch('/api/alert', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          chatId: config.chatId,
-          botToken: config.botToken,
-          mode: 'signal',
-        }),
-      })
-        .then((res) => res.json().catch(() => ({})))
-        .then((json: { sent?: boolean; alertedPairs?: string[] }) => {
-          if (json.sent) {
-            const list = (json.alertedPairs ?? []).join(', ');
-            setLastAlertStatus(
-              list ? `Otomatis terkirim ke Telegram (${list})` : `Otomatis terkirim (${label})`
-            );
-          }
+      const dispatchOne = (currentLabel: string) => {
+        inFlightRef.current = true;
+        fetch('/api/alert', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            chatId: config.chatId,
+            botToken: config.botToken,
+            mode: 'signal',
+          }),
         })
-        .catch(() => {})
-        .finally(() => {
-          inFlightRef.current = false;
-        });
+          .then((res) => res.json().catch(() => ({})))
+          .then((json: { sent?: boolean; alertedPairs?: string[] }) => {
+            if (json.sent) {
+              const list = (json.alertedPairs ?? []).join(', ');
+              setLastAlertStatus(
+                list
+                  ? `Otomatis terkirim ke Telegram (${list})`
+                  : `Otomatis terkirim (${currentLabel})`
+              );
+            }
+          })
+          .catch(() => {})
+          .finally(() => {
+            inFlightRef.current = false;
+            const queued = pendingLabelRef.current;
+            if (queued) {
+              pendingLabelRef.current = null;
+              dispatchOne(queued);
+            }
+          });
+      };
+
+      dispatchOne(label);
     },
     [
       config.enabled,
