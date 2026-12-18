@@ -1,27 +1,43 @@
-//! Modul Pengingat Buy WhatsApp via CallMeBot yang Dikeraskan Keamanannya (100% Server-Side).
+//! Modul Pengingat Buy WhatsApp via CallMeBot yang Dikeraskan Keamanannya
+//! Mendukung 2 mode aman tanpa menyimpan nomor pengguna di database mana pun (Zero-Retention):
 //!
-//! Arsitektur Keamanan Anti-Hacker:
-//! 1. Nomor WhatsApp (`CALLMEBOT_PHONE`), API Key (`CALLMEBOT_APIKEY`), dan token rahasia
-//!    (`ALERT_CRON_SECRET`) HANYA dibaca dari Vercel Server Environment Variables —
-//!    TIDAK PERNAH ditulis di GitHub, TIDAK PERNAH dikirim ke browser/React, & TIDAK bocor di respon error.
-//! 2. Verifikasi token menggunakan perbandingan constant-time (`constant_time_eq`) untuk mencegah timing attack.
-//! 3. Validasi ketat digit nomor WA (`8..=16` angka) & API key alfanumerik (`4..=32`) serta URL tujuan
-//!    di-hardcode eksklusif ke `https://api.callmebot.com/whatsapp.php` (anti-SSRF).
-//! 4. Cooldown anti-spam 30 menit per koin dan HANYA mengirim sinyal yang benar-benar lolos 6/6 Gerbang Anti-Minus.
+//! 1. **Mode Multi-Pengguna di Website (Zero-Database Privacy):**
+//!    - Setiap pengunjung memasukkan nomor WA & API Key CallMeBot pribadinya sendiri langsung di website.
+//!    - Data disimpan HANYA di perangkat/browser pengguna masing-masing — TIDAK PERNAH disimpan di server,
+//!      TIDAK ada database nomor, sehingga mustahil terjadi kebocoran nomor antar pengguna.
+//!    - Dikirim melalui body POST HTTPS terenkripsi (bukan query URL), dicek Same-Origin, di-rate-limit
+//!      berbasis hash satu-arah (bukan nomor plaintext!), dan teks pesan 100% dibangkitkan server dari data
+//!      resmi Indodax (anti-phishing / anti-spam).
+//! 2. **Mode Pemilik 24 Jam (Server Environment Variables + GitHub Actions):**
+//!    - Menggunakan `CALLMEBOT_PHONE`, `CALLMEBOT_APIKEY`, & `ALERT_CRON_SECRET` di Vercel Env Vars
+//!      dengan verifikasi token constant-time.
 
 use crate::forecast::build_forecast_response;
 use crate::indodax_client::{ClientError, IndodaxClient};
 use reqwest::Client;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 static ALERT_HTTP: OnceLock<Client> = OnceLock::new();
-/// Cooldown 30 menit (1.800 detik) per pair agar tidak mengirim pesan berulang untuk koin yang sama.
-static ALERT_COOLDOWN: OnceLock<Mutex<HashMap<String, i64>>> = OnceLock::new();
+/// Cooldown anti-spam berbasis HASH SATU-ARAH (bukan nomor WA asli!) — maks 1 pesan/30 menit per (user, koin).
+static ALERT_COOLDOWN: OnceLock<Mutex<HashMap<u64, i64>>> = OnceLock::new();
+/// Rate-limit tombol Tes WA berbasis HASH SATU-ARAH — maks 1 tes/60 detik per pengguna.
+static TEST_RATE_LIMIT: OnceLock<Mutex<HashMap<u64, i64>>> = OnceLock::new();
 
-const ALERT_COOLDOWN_SECS: i64 = 1800;
+const ALERT_COOLDOWN_SECS: i64 = 1800; // 30 menit
+const TEST_COOLDOWN_SECS: i64 = 60; // 60 detik
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UserAlertRequest {
+    pub phone: String,
+    pub apikey: String,
+    /// Hanya menerima `"test"` atau `"signal"`. Server menolak teks kustom demi mencegah phishing/spam.
+    #[serde(default)]
+    pub mode: String,
+}
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -33,6 +49,16 @@ pub struct AlertCheckResult {
     pub market_regime: String,
     pub message: String,
     pub checked_at: i64,
+}
+
+/// Hash satu-arah FNV-1a 64-bit agar memori rate-limit server TIDAK PERNAH menyimpan nomor WA plaintext.
+fn hash_key(input: &str) -> u64 {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for &b in input.as_bytes() {
+        hash ^= b as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
 }
 
 /// Perbandingan byte constant-time untuk memverifikasi token rahasia `ALERT_CRON_SECRET`.
@@ -49,9 +75,12 @@ pub fn constant_time_eq(a: &str, b: &str) -> bool {
     diff == 0
 }
 
-/// Validasi format nomor WhatsApp (hanya digit internasional tanpa `+`, misal `6281234567890`).
-fn sanitize_phone(raw: &str) -> Option<String> {
-    let digits: String = raw.chars().filter(|c| c.is_ascii_digit()).collect();
+/// Validasi & normalisasi nomor WhatsApp (menerima `08...` -> `628...` atau `628...`, hanya 8–16 digit).
+pub fn sanitize_phone(raw: &str) -> Option<String> {
+    let mut digits: String = raw.chars().filter(|c| c.is_ascii_digit()).collect();
+    if digits.starts_with('0') && digits.len() >= 9 {
+        digits = format!("62{}", &digits[1..]);
+    }
     if (8..=16).contains(&digits.len()) {
         Some(digits)
     } else {
@@ -59,8 +88,8 @@ fn sanitize_phone(raw: &str) -> Option<String> {
     }
 }
 
-/// Validasi ketat API key CallMeBot (hanya alfanumerik aman).
-fn sanitize_apikey(raw: &str) -> Option<String> {
+/// Validasi ketat API key CallMeBot (hanya alfanumerik aman, 4–32 karakter).
+pub fn sanitize_apikey(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
     if (4..=32).contains(&trimmed.len()) && trimmed.chars().all(|c| c.is_ascii_alphanumeric()) {
         Some(trimmed.to_string())
@@ -115,6 +144,7 @@ async fn send_callmebot_whatsapp(
         })
         .clone();
 
+    // URL tujuan di-hardcode ketat hanya ke CallMeBot resmi (anti-SSRF)
     let url = format!(
         "https://api.callmebot.com/whatsapp.php?phone={}&text={}&apikey={}",
         phone,
@@ -122,37 +152,68 @@ async fn send_callmebot_whatsapp(
         apikey
     );
 
-    client
+    let resp = client
         .get(&url)
         .send()
         .await
-        .map_err(|_| ClientError("Gagal menghubungi gateway notifikasi".to_string()))?
-        .error_for_status()
-        .map_err(|_| ClientError("Gateway notifikasi menolak permintaan".to_string()))?;
+        .map_err(|_| ClientError("Gagal menghubungi gateway WhatsApp".to_string()))?;
+
+    let status = resp.status();
+    let body_text = resp.text().await.unwrap_or_default().to_ascii_lowercase();
+    if !status.is_success()
+        || body_text.contains("apikey is invalid")
+        || body_text.contains("phone number is not")
+        || body_text.contains("quota exceeded")
+    {
+        return Err(ClientError(
+            "CallMeBot menolak permintaan — pastikan nomor WA & API Key Anda sudah aktif di CallMeBot."
+                .to_string(),
+        ));
+    }
 
     Ok(())
 }
 
-/// Memeriksa sinyal Buy 6/6 Gerbang Indodax dan mengirim notifikasi WhatsApp secara aman
-/// bila ada koin yang benar-benar lolos seluruh 6 gerbang anti-minus (atau pesan uji saat `is_test == true`).
-pub async fn run_whatsapp_alert_check(is_test: bool) -> Result<AlertCheckResult, ClientError> {
-    let raw_phone = std::env::var("CALLMEBOT_PHONE")
-        .map_err(|_| ClientError("Konfigurasi server CALLMEBOT_PHONE belum diatur".to_string()))?;
-    let raw_apikey = std::env::var("CALLMEBOT_APIKEY")
-        .map_err(|_| ClientError("Konfigurasi server CALLMEBOT_APIKEY belum diatur".to_string()))?;
-
-    let phone = sanitize_phone(&raw_phone)
-        .ok_or_else(|| ClientError("Format CALLMEBOT_PHONE tidak valid".to_string()))?;
-    let apikey = sanitize_apikey(&raw_apikey)
-        .ok_or_else(|| ClientError("Format CALLMEBOT_APIKEY tidak valid".to_string()))?;
+/// Inti pengirim pengingat WhatsApp yang dipakai bersama oleh Mode Pemilik (Env Vars)
+/// dan Mode Multi-Pengguna (Stateless Zero-Storage).
+pub async fn dispatch_whatsapp_alert(
+    raw_phone: &str,
+    raw_apikey: &str,
+    is_test: bool,
+) -> Result<AlertCheckResult, ClientError> {
+    let phone = sanitize_phone(raw_phone)
+        .ok_or_else(|| ClientError("Format nomor WhatsApp tidak valid (gunakan 628xxx atau 08xxx)".to_string()))?;
+    let apikey = sanitize_apikey(raw_apikey)
+        .ok_or_else(|| ClientError("Format API Key CallMeBot tidak valid (4–32 huruf/angka)".to_string()))?;
 
     let now = IndodaxClient::now_unix_secs();
+    let phone_hash = hash_key(&phone);
 
     if is_test {
-        let test_msg = "[IndodaxPulse - UJI KONEKSI BERHASIL]\n\
-Notifikasi WhatsApp Anda aktif dan terhubung aman lewat server Vercel.\n\
-Anda HANYA akan menerima pesan saat ada koin Indodax yang lulus ketat 6/6 Gerbang Anti-Minus.\n\
-*Tidak pernah membagikan data pribadi/saldo.*";
+        if let Ok(mut guard) = TEST_RATE_LIMIT
+            .get_or_init(|| Mutex::new(HashMap::new()))
+            .lock()
+        {
+            if let Some(&last_ts) = guard.get(&phone_hash) {
+                let elapsed = now - last_ts;
+                if elapsed < TEST_COOLDOWN_SECS {
+                    return Err(ClientError(format!(
+                        "Tunggu {} detik lagi sebelum mengirim pesan uji berikutnya (anti-spam).",
+                        TEST_COOLDOWN_SECS - elapsed
+                    )));
+                }
+            }
+            if guard.len() > 256 {
+                guard.clear();
+            }
+            guard.insert(phone_hash, now);
+        }
+
+        let test_msg = "[IndodaxPulse - NOTIFIKASI WA AKTIF]\n\
+WhatsApp Anda berhasil terhubung dengan aman (tanpa disimpan di database server).\n\
+Anda HANYA akan menerima pengingat saat ada koin Indodax lulus ketat 6/6 Gerbang Anti-Minus.\n\
+*Tidak pernah meminta OTP, PIN, atau data Indodax Anda.*";
+
         send_callmebot_whatsapp(&phone, &apikey, test_msg).await?;
         return Ok(AlertCheckResult {
             sent: true,
@@ -160,7 +221,7 @@ Anda HANYA akan menerima pesan saat ada koin Indodax yang lulus ketat 6/6 Gerban
             alerted_pairs: vec!["TEST".to_string()],
             skipped_cooldown: 0,
             market_regime: "Test Mode".to_string(),
-            message: "Pesan uji berhasil dikirim ke WhatsApp terdaftar.".to_string(),
+            message: "Pesan uji berhasil dikirim ke WhatsApp Anda!".to_string(),
             checked_at: now,
         });
     }
@@ -189,7 +250,8 @@ Anda HANYA akan menerima pesan saat ada koin Indodax yang lulus ketat 6/6 Gerban
         .lock()
     {
         for coin in &forecast.actionable_buys {
-            if let Some(&last_sent) = guard.get(&coin.pair) {
+            let cooldown_key = hash_key(&format!("{}:{}", phone_hash, coin.pair));
+            if let Some(&last_sent) = guard.get(&cooldown_key) {
                 if now - last_sent < ALERT_COOLDOWN_SECS {
                     skipped_cooldown += 1;
                     continue;
@@ -211,7 +273,6 @@ Anda HANYA akan menerima pesan saat ada koin Indodax yang lulus ketat 6/6 Gerban
         });
     }
 
-    // Batasi maksimal 2 koin terbaik dalam 1 pesan WA agar ringkas & cepat dibaca di HP
     fresh_buys.truncate(2);
     let mut lines: Vec<String> = Vec::new();
     lines.push(format!(
@@ -249,11 +310,12 @@ Anda HANYA akan menerima pesan saat ada koin Indodax yang lulus ketat 6/6 Gerban
         .get_or_init(|| Mutex::new(HashMap::new()))
         .lock()
     {
-        if guard.len() > 64 {
+        if guard.len() > 512 {
             guard.clear();
         }
         for coin in &fresh_buys {
-            guard.insert(coin.pair.clone(), now);
+            let cooldown_key = hash_key(&format!("{}:{}", phone_hash, coin.pair));
+            guard.insert(cooldown_key, now);
         }
     }
 
@@ -263,7 +325,17 @@ Anda HANYA akan menerima pesan saat ada koin Indodax yang lulus ketat 6/6 Gerban
         alerted_pairs,
         skipped_cooldown,
         market_regime: regime,
-        message: "Notifikasi Buy 6/6 berhasil dikirim ke WhatsApp.".to_string(),
+        message: "Notifikasi Buy 6/6 berhasil dikirim ke WhatsApp Anda.".to_string(),
         checked_at: now,
     })
+}
+
+/// Mode 24 Jam Pemilik Situs (membaca nomor & API key dari Vercel Server Environment Variables).
+pub async fn run_owner_env_alert_check(is_test: bool) -> Result<AlertCheckResult, ClientError> {
+    let raw_phone = std::env::var("CALLMEBOT_PHONE")
+        .map_err(|_| ClientError("Konfigurasi server CALLMEBOT_PHONE belum diatur".to_string()))?;
+    let raw_apikey = std::env::var("CALLMEBOT_APIKEY")
+        .map_err(|_| ClientError("Konfigurasi server CALLMEBOT_APIKEY belum diatur".to_string()))?;
+
+    dispatch_whatsapp_alert(&raw_phone, &raw_apikey, is_test).await
 }

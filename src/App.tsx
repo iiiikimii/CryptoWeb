@@ -43,6 +43,7 @@ import { useLockedPositions } from './hooks/useLockedPositions';
 import { useMarketData } from './hooks/useMarketData';
 import { useMarketForecast } from './hooks/useMarketForecast';
 import { useMarketNews } from './hooks/useMarketNews';
+import { useWhatsAppAlerts } from './hooks/useWhatsAppAlerts';
 import { SUPPORTED_COINS, type TimeframeOption } from './types/market';
 
 type MainView = 'studio' | 'picks' | 'news' | 'markets';
@@ -144,6 +145,16 @@ export const App: React.FC = () => {
     error: forecastError,
     refetchForecast,
   } = useMarketForecast();
+
+  const {
+    config: waConfig,
+    isConfigured: isWaConfigured,
+    lastAlertStatus: lastWaStatus,
+    saveAndEnable: saveWaConfig,
+    toggleEnabled: toggleWaEnabled,
+    clearConfig: clearWaConfig,
+    sendTestAlert: sendTestWa,
+  } = useWhatsAppAlerts(forecast);
 
   const activeCoin = useMemo(() => {
     const fromScreener = screener.find((c) => c.pair === selectedPair);
@@ -405,6 +416,28 @@ export const App: React.FC = () => {
           >
             <MessageCircle className="w-4 h-4" />
             <span>Notifikasi WA &amp; HP</span>
+            {((isWaConfigured && waConfig.enabled) || browserAlertsEnabled) && (
+              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+            )}
+          </button>
+        </div>
+
+        {/* Tombol Cepat Notifikasi WA & HP khusus Mobile */}
+        <div className="md:hidden flex items-center justify-between gap-2 rounded-xl border border-emerald-500/25 bg-emerald-500/[0.06] px-3 py-2">
+          <div className="flex items-center gap-2 text-xs text-emerald-200 font-semibold">
+            <MessageCircle className="w-4 h-4 text-emerald-400 shrink-0" />
+            <span>
+              {isWaConfigured && waConfig.enabled
+                ? 'Notifikasi Buy WA Aktif'
+                : 'Aktifkan Pengingat Buy WA & HP'}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setIsAlertModalOpen(true)}
+            className="px-3 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-bold text-[11px] shrink-0"
+          >
+            {isWaConfigured && waConfig.enabled ? 'Atur WA' : 'Pasang WA'}
           </button>
         </div>
 
@@ -652,6 +685,13 @@ export const App: React.FC = () => {
         onClose={() => setIsAlertModalOpen(false)}
         browserAlertsEnabled={browserAlertsEnabled}
         onToggleBrowserAlerts={handleToggleBrowserAlerts}
+        waConfig={waConfig}
+        isWaConfigured={isWaConfigured}
+        lastWaStatus={lastWaStatus}
+        onSaveWaConfig={saveWaConfig}
+        onToggleWaEnabled={toggleWaEnabled}
+        onClearWaConfig={clearWaConfig}
+        onSendTestWa={sendTestWa}
       />
 
       <footer className="border-t border-white/[0.05] py-4 pb-24 md:pb-4 px-4">

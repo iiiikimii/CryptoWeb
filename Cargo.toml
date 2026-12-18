@@ -38,8 +38,9 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 # Runtime async ringan (hanya fitur yang dibutuhkan, bukan "full" agar hemat waktu build)
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
-# Runtime resmi Vercel Serverless Functions untuk Rust (v2)
+# Runtime resmi Vercel Serverless Functions untuk Rust (v2) + Body reader aman
 vercel_runtime = "2"
+http-body-util = "0.1"
 
 # Optimasi ukuran binary dan kecepatan kompilasi untuk deployment produksi di Vercel
 [profile.release]
