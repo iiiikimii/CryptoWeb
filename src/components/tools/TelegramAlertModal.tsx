@@ -58,7 +58,6 @@ interface TelegramAlertModalProps {
     chatId: string,
     botToken: string
   ) => Promise<{ ok: boolean; message: string; latencyMs?: number }>;
-  onSendSessionNow: () => Promise<{ ok: boolean; message: string; latencyMs?: number }>;
 }
 
 const BOTFATHER_LINK = 'https://t.me/BotFather';
@@ -79,7 +78,6 @@ export const TelegramAlertModal: React.FC<TelegramAlertModalProps> = ({
   onToggleSoundEnabled,
   onClearTgConfig,
   onSendTestTg,
-  onSendSessionNow,
 }) => {
   const [chatIdInput, setChatIdInput] = useState<string>(tgConfig.chatId);
   const [botTokenInput, setBotTokenInput] = useState<string>(tgConfig.botToken);
@@ -132,15 +130,6 @@ export const TelegramAlertModal: React.FC<TelegramAlertModalProps> = ({
     setStatusMsg(
       `${res.message}${speedInfo} Pengingat otomatis aktif & tersimpan privat hanya di perangkat ini.`
     );
-  };
-
-  const handleSendSessionNow = async () => {
-    setStatusKind('sending');
-    setStatusMsg('Mengambil data Pasar Dunia OPEN & Penguat Buy live Indodax...');
-    const res = await onSendSessionNow();
-    setStatusKind(res.ok ? 'ok' : 'err');
-    const speedInfo = res.latencyMs ? ` (${res.latencyMs} ms)` : '';
-    setStatusMsg(`${res.message}${speedInfo}`);
   };
 
   const handleClear = () => {
@@ -208,15 +197,6 @@ export const TelegramAlertModal: React.FC<TelegramAlertModalProps> = ({
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  onClick={handleSendSessionNow}
-                  disabled={statusKind === 'sending'}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/35 text-emerald-300 font-bold text-[11px] disabled:opacity-50"
-                >
-                  <Globe2 className="w-3.5 h-3.5" />
-                  <span>Kirim Pasar Open</span>
-                </button>
-                <button
-                  type="button"
                   onClick={onToggleTgEnabled}
                   className={`px-3 py-1.5 rounded-lg font-bold text-[11px] transition-colors ${
                     tgConfig.enabled
@@ -224,7 +204,7 @@ export const TelegramAlertModal: React.FC<TelegramAlertModalProps> = ({
                       : 'bg-white/10 text-white hover:bg-white/20'
                   }`}
                 >
-                  {tgConfig.enabled ? 'Aktif (Jeda)' : 'Nyalakan Lagi'}
+                  {tgConfig.enabled ? 'Otomatis Aktif (Jeda)' : 'Nyalakan Otomatis'}
                 </button>
                 <button
                   type="button"
@@ -239,15 +219,15 @@ export const TelegramAlertModal: React.FC<TelegramAlertModalProps> = ({
             </div>
           )}
 
-          {/* Ringkasan Pasar Dunia OPEN Realtime (WIB) */}
+          {/* Ringkasan Pasar Dunia OPEN Realtime (WIB) — 100% Otomatis */}
           <div className="rounded-xl border border-emerald-500/25 bg-[#0C1419] px-4 py-3 space-y-1.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 text-emerald-300 font-bold text-xs">
                 <Globe2 className="w-4 h-4" />
-                <span>Pasar Dunia Sedang OPEN Saat Ini (WIB)</span>
+                <span>Pasar Dunia Sedang OPEN (Pengiriman 100% Otomatis)</span>
               </div>
               <span className="text-[10px] font-semibold text-zinc-400">
-                Auto-kirim saat buka: 07:00 · 14:00 · 20:30 WIB
+                Auto-kirim jam buka: 07:00 · 14:00 · 20:30 WIB
               </span>
             </div>
             <div className="flex flex-wrap gap-1.5">
@@ -267,10 +247,12 @@ export const TelegramAlertModal: React.FC<TelegramAlertModalProps> = ({
                 </span>
               )}
             </div>
-            <p className="text-[11px] text-zinc-400">
-              Setiap notifikasi Telegram otomatis melampirkan <strong>pasar yang sedang OPEN</strong> +{' '}
-              <strong>Top 3 koin penguat Buy live Indodax</strong> (hanya hijau sehat &amp; volume besar,
-              anti jebakan volume merah).
+            <p className="text-[11px] text-zinc-400 leading-relaxed">
+              Tanpa perlu klik manual! Bot otomatis mengirim pesan rapi ke Telegram begitu:{' '}
+              <strong>(1)</strong> muncul koin baru di <strong>Saran Buy 6/6</strong> atau{' '}
+              <strong>Saran Buy Hari Ini</strong> di web, dan <strong>(2)</strong> tepat saat jam
+              buka Pasar Asia, Eropa/London, &amp; Wall Street lengkap dengan{' '}
+              <strong>Top 3 koin penguat Buy live Indodax</strong>.
             </p>
           </div>
 

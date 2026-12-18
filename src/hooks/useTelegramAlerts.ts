@@ -1,12 +1,11 @@
 /**
- * Custom hook Multi-Pengguna Telegram Bot Instan (< 1 Detik) + Alarm Suara 0 Detik.
+ * Custom hook Multi-Pengguna Telegram Bot 100% OTOMATIS (< 1 Detik) + Alarm Suara 0 Detik.
  *
- * Fitur Realtime & Selalu On:
- * 1. Otomatis mengirim notifikasi Telegram (< 1 detik) & alarm suara (0 detik) saat:
- *    - Ada koin Indodax baru lulus ketat 6/6 Gerbang Anti-Minus (cooldown 30 menit/koin), ATAU
- *    - Ada Sesi Pasar Dunia yang baru saja OPEN (Asia 07:00, Eropa 14:00, AS & Overlap 20:30 WIB).
- * 2. Menyediakan tombol on-demand `sendSessionSnapshotNow()` untuk mengirim daftar pasar yang sedang OPEN
- *    + Top 3 koin penguat Buy live Indodax ke Telegram kapan saja (< 1 detik).
+ * 3 Pemicu Otomatis (Tanpa Perlu Klik Manual):
+ * 1. Begitu ada koin baru muncul di **Saran Buy 6/6 Gerbang** (`forecast.actionableBuys`) -> langsung kirim Telegram!
+ * 2. Begitu ada koin baru muncul di **Saran Buy Hari Ini di Web** (`dailyPicks`) -> langsung kirim Telegram!
+ * 3. Begitu **Sesi Pasar Dunia baru OPEN** (`07:00` Asia · `14:00` Eropa/London · `20:30` Wall Street/Overlap WIB)
+ *    -> langsung kirim alarm Pasar Open + Top 3 Penguat Buy Live ke Telegram!
  *
  * Keamanan & Privasi Zero-Database:
  * - TIDAK PERNAH meminta nomor telepon pengguna — cukup Chat ID Telegram.
@@ -14,7 +13,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { ForecastResponse } from '../types/market';
+import type { DailyBuyPick, ForecastResponse } from '../types/market';
 
 export interface TelegramUserConfig {
   chatId: string;
@@ -32,7 +31,8 @@ export interface ServerTelegramStatus {
 const LOCAL_KEY = 'indodax_tg_alert_cfg_v1';
 const SESSION_KEY = 'indodax_tg_alert_sess_v1';
 const SESSION_SENT_KEY = 'indodax_tg_sess_sent_v1';
-const CLIENT_COOLDOWN_MS = 30 * 60 * 1000; // 30 menit anti-spam
+const GATE6_COOLDOWN_MS = 30 * 60 * 1000; // 30 menit anti-spam
+const PICK_COOLDOWN_MS = 45 * 60 * 1000; // 45 menit anti-spam
 
 const EMPTY_CONFIG: TelegramUserConfig = {
   chatId: '',
@@ -59,7 +59,7 @@ export function maskChatId(chatId: string): string {
   return `${clean.slice(0, 3)}***${clean.slice(-3)}`;
 }
 
-/** Menghitung sesi pasar dunia yang baru saja OPEN (0–9 menit setelah jam buka WIB). */
+/** Menghitung sesi pasar dunia yang baru saja OPEN (0–14 menit setelah jam buka WIB). */
 function getNewlyOpenedWibSessionKeys(): { dayKey: string; openedIds: string[] } {
   const wibMs = Date.now() + 7 * 3600 * 1000;
   const wibDate = new Date(wibMs);
@@ -72,7 +72,7 @@ function getNewlyOpenedWibSessionKeys(): { dayKey: string; openedIds: string[] }
     { id: 'ny', start: 20 * 60 + 30 },
   ];
   const openedIds = windows
-    .filter((w) => mins >= w.start && mins <= w.start + 9)
+    .filter((w) => mins >= w.start && mins <= w.start + 14)
     .map((w) => `${dayKey}:${w.id}`);
   return { dayKey, openedIds };
 }
@@ -83,10 +83,10 @@ export function getCurrentlyOpenWibSessions(): string[] {
   const wibDate = new Date(wibMs);
   const mins = wibDate.getUTCHours() * 60 + wibDate.getUTCMinutes();
   const open: string[] = [];
-  if (mins >= 7 * 60 && mins < 15 * 60) open.push('Asia (07:00–15:00 WIB)');
-  if (mins >= 14 * 60 && mins < 22 * 60) open.push('Eropa/London (14:00–22:00 WIB)');
-  if (mins >= 20 * 60 + 30 || mins < 3 * 60) open.push('Amerika/NY (20:30–03:00 WIB)');
-  if (mins >= 20 * 60 + 30 && mins < 22 * 60) open.push('Overlap Emas London–NY');
+  if (mins >= 7 * 60 && mins < 15 * 60) open.push('🌏 Asia (07:00–15:00 WIB)');
+  if (mins >= 14 * 60 && mins < 22 * 60) open.push('🇪🇺 Eropa/London (14:00–22:00 WIB)');
+  if (mins >= 20 * 60 + 30 || mins < 3 * 60) open.push('🇺🇸 Amerika/NY (20:30–03:00 WIB)');
+  if (mins >= 20 * 60 + 30 && mins < 22 * 60) open.push('⚡ Overlap Emas London–NY');
   return open;
 }
 
@@ -165,7 +165,10 @@ function saveSentSessions(keys: string[]): void {
   }
 }
 
-export function useTelegramAlerts(forecast: ForecastResponse | null) {
+export function useTelegramAlerts(
+  forecast: ForecastResponse | null,
+  dailyPicks: DailyBuyPick[]
+) {
   const [config, setConfig] = useState<TelegramUserConfig>(loadConfig);
   const [serverBotStatus, setServerBotStatus] = useState<ServerTelegramStatus>({
     serverBotConfigured: false,
@@ -173,6 +176,7 @@ export function useTelegramAlerts(forecast: ForecastResponse | null) {
   });
   const [lastAlertStatus, setLastAlertStatus] = useState<string | null>(null);
   const sentMapRef = useRef<Map<string, number>>(new Map());
+  const inFlightRef = useRef<boolean>(false);
 
   const refreshServerBotStatus = useCallback(async () => {
     try {
@@ -277,11 +281,10 @@ export function useTelegramAlerts(forecast: ForecastResponse | null) {
     persistConfig(EMPTY_CONFIG);
   }, [persistConfig]);
 
-  const postTelegramMode = useCallback(
+  const sendTestAlert = useCallback(
     async (
       rawChatId: string,
-      rawBotToken: string,
-      mode: 'test' | 'session'
+      rawBotToken: string
     ): Promise<{ ok: boolean; message: string; latencyMs?: number }> => {
       const chatId = sanitizeChatIdClient(rawChatId);
       const botToken = sanitizeBotTokenClient(rawBotToken);
@@ -307,7 +310,7 @@ export function useTelegramAlerts(forecast: ForecastResponse | null) {
           body: JSON.stringify({
             chatId,
             botToken,
-            mode,
+            mode: 'test',
           }),
         });
         const latencyMs = Math.round(performance.now() - startedAt);
@@ -318,12 +321,12 @@ export function useTelegramAlerts(forecast: ForecastResponse | null) {
         if (!res.ok) {
           return {
             ok: false,
-            message: json.error || `Gagal mengirim pesan (HTTP ${res.status})`,
+            message: json.error || `Gagal mengirim pesan uji (HTTP ${res.status})`,
           };
         }
         return {
           ok: true,
-          message: json.message || 'Pesan instan berhasil dikirim ke Telegram Anda!',
+          message: json.message || 'Bot Telegram berhasil aktif secara otomatis!',
           latencyMs,
         };
       } catch {
@@ -333,89 +336,90 @@ export function useTelegramAlerts(forecast: ForecastResponse | null) {
     []
   );
 
-  const sendTestAlert = useCallback(
-    (rawChatId: string, rawBotToken: string) =>
-      postTelegramMode(rawChatId, rawBotToken, 'test'),
-    [postTelegramMode]
-  );
+  // Pengirim otomatis terpusat (mencegah double-send bila dua pemicu aktif bersamaan)
+  const triggerAutoSignalPush = useCallback(
+    (label: string) => {
+      const canSendTelegram =
+        config.enabled &&
+        config.chatId.replace('-', '').length >= 5 &&
+        (Boolean(config.botToken) || serverBotStatus.serverBotConfigured);
 
-  const sendSessionSnapshotNow = useCallback(
-    async (): Promise<{ ok: boolean; message: string; latencyMs?: number }> => {
-      if (!config.chatId) {
-        return { ok: false, message: 'Hubungkan Chat ID Telegram terlebih dahulu.' };
+      if (config.soundEnabled) {
+        playInstantAlertChime();
       }
-      const res = await postTelegramMode(config.chatId, config.botToken, 'session');
-      if (res.ok) {
-        setLastAlertStatus('Info Pasar Open & Penguat Buy baru saja dikirim ke Telegram');
-      }
-      return res;
+      if (!canSendTelegram || inFlightRef.current) return;
+
+      inFlightRef.current = true;
+      fetch('/api/alert', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          chatId: config.chatId,
+          botToken: config.botToken,
+          mode: 'signal',
+        }),
+      })
+        .then((res) => res.json().catch(() => ({})))
+        .then((json: { sent?: boolean; alertedPairs?: string[] }) => {
+          if (json.sent) {
+            const list = (json.alertedPairs ?? []).join(', ');
+            setLastAlertStatus(
+              list ? `Otomatis terkirim ke Telegram (${list})` : `Otomatis terkirim (${label})`
+            );
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          inFlightRef.current = false;
+        });
     },
-    [config.chatId, config.botToken, postTelegramMode]
+    [
+      config.enabled,
+      config.chatId,
+      config.botToken,
+      config.soundEnabled,
+      serverBotStatus.serverBotConfigured,
+    ]
   );
 
-  // 1. Auto-kirim ke Telegram Bot (< 1 detik) & alarm 0 detik saat muncul koin baru lulus 6/6 Gerbang
+  // 1. OTOMATIS kirim begitu ada koin baru muncul di Saran Buy 6/6 ATAU Saran Buy Hari Ini di web!
   useEffect(() => {
-    const buys = forecast?.actionableBuys ?? [];
-    if (buys.length === 0) return;
+    const buys6 = forecast?.actionableBuys ?? [];
+    const picks = dailyPicks ?? [];
+    if (buys6.length === 0 && picks.length === 0) return;
 
     const nowMs = Date.now();
-    const hasFreshBuy = buys.some((coin) => {
-      const prev = sentMapRef.current.get(coin.pair) ?? 0;
-      return nowMs - prev >= CLIENT_COOLDOWN_MS;
-    });
-    if (!hasFreshBuy) return;
+    let hasFresh = false;
 
-    const canSendTelegram =
-      config.enabled &&
-      config.chatId.replace('-', '').length >= 5 &&
-      (Boolean(config.botToken) || serverBotStatus.serverBotConfigured);
-
-    if (!canSendTelegram && !config.soundEnabled) return;
-
-    for (const coin of buys) {
-      sentMapRef.current.set(coin.pair, nowMs);
-    }
-
-    if (config.soundEnabled) {
-      playInstantAlertChime();
-    }
-
-    if (!canSendTelegram) return;
-
-    (async () => {
-      try {
-        const res = await fetch('/api/alert', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            chatId: config.chatId,
-            botToken: config.botToken,
-            mode: 'signal',
-          }),
-        });
-        const json = (await res.json().catch(() => ({}))) as {
-          sent?: boolean;
-          alertedPairs?: string[];
-        };
-        if (res.ok && json.sent) {
-          setLastAlertStatus(
-            `Terkirim instan ke Telegram (${(json.alertedPairs ?? []).join(', ')})`
-          );
-        }
-      } catch {
-        // Abaikan error jaringan sementara
+    for (const coin of buys6) {
+      const key = `g6:${coin.pair}`;
+      const prev = sentMapRef.current.get(key) ?? 0;
+      if (nowMs - prev >= GATE6_COOLDOWN_MS) {
+        hasFresh = true;
       }
-    })();
-  }, [
-    config.enabled,
-    config.chatId,
-    config.botToken,
-    config.soundEnabled,
-    serverBotStatus.serverBotConfigured,
-    forecast,
-  ]);
+    }
 
-  // 2. Pemantau Pembukaan Sesi Pasar Dunia (Asia 07:00, Eropa 14:00, AS/Overlap 20:30 WIB) — selalu ON
+    for (const pick of picks) {
+      const key = `pick:${pick.pair}`;
+      const prev = sentMapRef.current.get(key) ?? 0;
+      if (nowMs - prev >= PICK_COOLDOWN_MS) {
+        hasFresh = true;
+      }
+    }
+
+    if (!hasFresh) return;
+
+    for (const coin of buys6) {
+      sentMapRef.current.set(`g6:${coin.pair}`, nowMs);
+    }
+    for (const pick of picks) {
+      sentMapRef.current.set(`pick:${pick.pair}`, nowMs);
+    }
+
+    triggerAutoSignalPush('Saran Buy Web');
+  }, [forecast, dailyPicks, triggerAutoSignalPush]);
+
+  // 2. OTOMATIS kirim begitu Sesi Pasar Dunia baru OPEN (07:00 Asia · 14:00 Eropa · 20:30 AS/Overlap WIB)
   useEffect(() => {
     const canSendTelegram =
       config.enabled &&
@@ -432,34 +436,11 @@ export function useTelegramAlerts(forecast: ForecastResponse | null) {
       if (freshSessions.length === 0) return;
 
       saveSentSessions([...sentList, ...freshSessions]);
-
-      if (config.soundEnabled) {
-        playInstantAlertChime();
-      }
-      if (!canSendTelegram) return;
-
-      fetch('/api/alert', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          chatId: config.chatId,
-          botToken: config.botToken,
-          mode: 'signal',
-        }),
-      })
-        .then((res) => res.json().catch(() => ({})))
-        .then((json: { sent?: boolean; openSessions?: string[] }) => {
-          if (json.sent) {
-            setLastAlertStatus(
-              `Alarm Pasar Open terkirim (${(json.openSessions ?? []).join(', ')})`
-            );
-          }
-        })
-        .catch(() => {});
+      triggerAutoSignalPush('Pasar Dunia OPEN');
     };
 
     checkSessionOpen();
-    const id = window.setInterval(checkSessionOpen, 30_000);
+    const id = window.setInterval(checkSessionOpen, 20_000);
     return () => window.clearInterval(id);
   }, [
     config.enabled,
@@ -467,6 +448,7 @@ export function useTelegramAlerts(forecast: ForecastResponse | null) {
     config.botToken,
     config.soundEnabled,
     serverBotStatus.serverBotConfigured,
+    triggerAutoSignalPush,
   ]);
 
   const isConfigured =
@@ -484,6 +466,5 @@ export function useTelegramAlerts(forecast: ForecastResponse | null) {
     toggleSoundEnabled,
     clearConfig,
     sendTestAlert,
-    sendSessionSnapshotNow,
   };
 }

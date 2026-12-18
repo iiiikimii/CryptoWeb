@@ -157,8 +157,7 @@ export const App: React.FC = () => {
     toggleSoundEnabled: toggleTgSoundEnabled,
     clearConfig: clearTgConfig,
     sendTestAlert: sendTestTg,
-    sendSessionSnapshotNow: sendTgSessionNow,
-  } = useTelegramAlerts(forecast);
+  } = useTelegramAlerts(forecast, dailyPicks);
 
   const activeCoin = useMemo(() => {
     const fromScreener = screener.find((c) => c.pair === selectedPair);
@@ -229,27 +228,43 @@ export const App: React.FC = () => {
 
   const newsCallsCount = news?.coinCalls?.length ?? 0;
 
-  // Kirim Notifikasi Browser HP saat ada koin baru lulus 6/6 Gerbang
+  // Kirim Notifikasi Browser HP otomatis saat ada Saran Buy baru (6/6 Gerbang atau Saran Buy Hari Ini)
   useEffect(() => {
-    if (!browserAlertsEnabled || !forecast?.actionableBuys?.length) return;
-    for (const coin of forecast.actionableBuys) {
-      if (notifiedPairsRef.current.has(coin.pair)) continue;
-      notifiedPairsRef.current.add(coin.pair);
-      if (
-        typeof window !== 'undefined' &&
-        'Notification' in window &&
-        Notification.permission === 'granted'
-      ) {
-        try {
-          new Notification(`SARAN BUY 6/6: ${coin.symbol}`, {
-            body: `Limit Rp ${Math.round(coin.limitEntryPrice).toLocaleString('id-ID')} · TP1 +${coin.tp1Pct.toFixed(1)}% · SL -${coin.slPct.toFixed(1)}%`,
-          });
-        } catch {
-          // Abaikan jika OS memblokir notifikasi
-        }
+    if (!browserAlertsEnabled) return;
+    if (
+      typeof window === 'undefined' ||
+      !('Notification' in window) ||
+      Notification.permission !== 'granted'
+    ) {
+      return;
+    }
+
+    for (const coin of forecast?.actionableBuys ?? []) {
+      const key = `g6:${coin.pair}`;
+      if (notifiedPairsRef.current.has(key)) continue;
+      notifiedPairsRef.current.add(key);
+      try {
+        new Notification(`🚀 SARAN BUY 6/6: ${coin.symbol}`, {
+          body: `Limit Rp ${Math.round(coin.limitEntryPrice).toLocaleString('id-ID')} · TP1 +${coin.tp1Pct.toFixed(1)}% · SL -${coin.slPct.toFixed(1)}%`,
+        });
+      } catch {
+        // Abaikan jika OS memblokir notifikasi
       }
     }
-  }, [browserAlertsEnabled, forecast]);
+
+    for (const pick of dailyPicks ?? []) {
+      const key = `pick:${pick.pair}`;
+      if (notifiedPairsRef.current.has(key)) continue;
+      notifiedPairsRef.current.add(key);
+      try {
+        new Notification(`🎯 SARAN BUY WEB: ${pick.symbol} (Skor ${pick.score}/100)`, {
+          body: `Limit Rp ${Math.round(pick.entryPrice).toLocaleString('id-ID')} · TP +${pick.takeProfitPct.toFixed(1)}% · SL -${pick.stopLossPct.toFixed(1)}%`,
+        });
+      } catch {
+        // Abaikan jika OS memblokir notifikasi
+      }
+    }
+  }, [browserAlertsEnabled, forecast, dailyPicks]);
 
   return (
     <div
@@ -699,7 +714,6 @@ export const App: React.FC = () => {
         onToggleSoundEnabled={toggleTgSoundEnabled}
         onClearTgConfig={clearTgConfig}
         onSendTestTg={sendTestTg}
-        onSendSessionNow={sendTgSessionNow}
       />
 
       <footer className="border-t border-white/[0.05] py-4 pb-24 md:pb-4 px-4">
