@@ -248,11 +248,11 @@ export const TelegramAlertModal: React.FC<TelegramAlertModalProps> = ({
               )}
             </div>
             <p className="text-[11px] text-zinc-400 leading-relaxed">
-              Tanpa perlu klik manual! Bot otomatis mengirim pesan rapi ke Telegram begitu:{' '}
-              <strong>(1)</strong> muncul koin baru di <strong>Saran Buy 6/6</strong> atau{' '}
-              <strong>Saran Buy Hari Ini</strong> di web, dan <strong>(2)</strong> tepat saat jam
-              buka Pasar Asia, Eropa/London, &amp; Wall Street lengkap dengan{' '}
-              <strong>Top 3 koin penguat Buy live Indodax</strong>.
+              <strong>100% Sinkron Website &amp; 2 Bubble Terpisah!</strong> Bot otomatis mengirim:{' '}
+              <strong>(1) Bubble Pasar Open</strong> tepat jam buka Asia, Eropa/London, &amp; Wall
+              Street + Top 3 penguat likuiditas, dan <strong>(2) Bubble Saran Buy Resmi</strong>{' '}
+              HANYA bila ada koin lulus ketat <strong>6/6 Gerbang Anti-Minus</strong> di website
+              (tidak akan pernah mengirim Saran Buy yang tidak ada di website!).
             </p>
           </div>
 

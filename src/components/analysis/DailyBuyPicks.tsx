@@ -40,16 +40,21 @@ export const DailyBuyPicks: React.FC<DailyBuyPicksProps> = ({
     <section className="space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-2">
         <div>
-          <h2 className="text-base sm:text-lg font-bold text-white tracking-tight">
-            Saran Buy Hari Ini
-          </h2>
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-base sm:text-lg font-bold text-white tracking-tight">
+              Pantauan Cepat Volume &amp; Tren
+            </h2>
+            <span className="px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/35 text-[10px] font-bold text-amber-300">
+              PANTAUAN SAJA · BELUM LULUS 6/6 GERBANG
+            </span>
+          </div>
           <p className="text-xs sm:text-sm text-zinc-400 mt-0.5">
-            Disaring real-time dari 400+ koin IDR Indodax berdasarkan likuiditas, spread tipis,
-            dan ruang pantulan — lengkap dengan target TP &amp; SL otomatis.
+            Daftar koin likuid hijau dari 400+ pasar Indodax untuk dipantau grafiknya dulu (tidak
+            dikirim sebagai Saran Buy ke Telegram — sinyal beli resmi hanya dari Radar 6/6 Gerbang di atas).
           </p>
         </div>
         <span className="text-xs text-zinc-500">
-          Klik kartu untuk membuka grafik candlestick lengkap
+          Klik kartu untuk cek grafik candlestick &amp; RSI
         </span>
       </div>
 

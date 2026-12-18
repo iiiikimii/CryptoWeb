@@ -415,8 +415,8 @@ fn evaluate_market_health(
     };
 
     let btc_crashing = btc_change_24h <= -2.5
-        || (btc_trend_4h == "bearish" && btc_trend_1h == "bearish")
-        || indodax_green_pct < 32;
+        || indodax_green_pct < 32
+        || (btc_trend_4h == "bearish" && btc_trend_1h == "bearish" && indodax_green_pct < 45);
 
     let (regime_label, regime_tone, capital_advice, anti_loss_note) = if btc_crashing {
         (
@@ -425,7 +425,7 @@ fn evaluate_market_health(
             "SARAN UTAMA: Tahan Rupiah (0%–20% modal maks). Hanya masuk koin yang LULUS 6 GERBANG KETAT."
                 .to_string(),
             format!(
-                "BTC/IDR sedang melemah ({:+.2}%, hanya {}% koin Indodax hijau). Sistem OTOMATIS MEMBLOKIR koin yang trennya turun (termasuk BTC) dari daftar Layak Beli agar Anda tidak rugi lagi.",
+                "BTC/IDR sedang tertekan ({:+.2}%, hanya {}% koin Indodax hijau). Sistem OTOMATIS MEMBLOKIR koin yang trennya turun agar Anda tidak rugi lagi.",
                 btc_change_24h, indodax_green_pct
             ),
         )
@@ -436,6 +436,17 @@ fn evaluate_market_health(
             "Porsi aman: 40% – 65% modal, tetap wajib antre Limit Order & pasang SL.".to_string(),
             "BTC/IDR 1H & 4H kompak menguat dan mayoritas koin Indodax hijau — peluang lanjutan naik hingga esok hari sangat sehat untuk koin yang lulus 6 gerbang."
                 .to_string(),
+        )
+    } else if btc_trend_4h == "bearish" && btc_trend_1h == "bearish" && indodax_green_pct >= 45 {
+        (
+            "Pasar Selektif (Altcoin Hijau, BTC Konsolidasi)".to_string(),
+            "neutral".to_string(),
+            "Porsi aman: 20% – 35% modal, HANYA pilih altcoin yang benar-benar lulus 6/6 Gerbang Ketat."
+                .to_string(),
+            format!(
+                "Mayoritas altcoin Indodax sedang hijau ({}% hijau), tetapi BTC/IDR masih konsolidasi ({:+.2}%). Tetap disiplin menunggu konfirmasi penuh 6/6 Gerbang & wajib Limit Order.",
+                indodax_green_pct, btc_change_24h
+            ),
         )
     } else {
         (
@@ -1164,7 +1175,7 @@ pub async fn build_forecast_response() -> Result<ForecastResponse, ClientError> 
     let now = IndodaxClient::now_unix_secs();
     if let Ok(guard) = FORECAST_CACHE.get_or_init(|| Mutex::new(None)).lock() {
         if let Some((ts, cached)) = guard.as_ref() {
-            if now - *ts < 55 {
+            if now - *ts < 20 {
                 return Ok(cached.clone());
             }
         }

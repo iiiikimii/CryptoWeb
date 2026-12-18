@@ -1,24 +1,18 @@
 //! Modul Pengingat Buy & Sesi Pasar Dunia 100% OTOMATIS via Telegram Bot Resmi (< 1 Detik, Gratis, Tanpa Nomor HP).
 //!
-//! Fitur Utama Realtime & Selalu On (Otomatis Penuh):
-//! 1. **Otomatis Sinkron dengan SEMUA Saran Buy di Website:**
-//!    - Memantau sekaligus:
-//!      (a) **Saran Buy Prioritas (Lulus Ketat 6/6 Gerbang Multi-TF)** dari `forecast`, DAN
-//!      (b) **Saran Buy Hari Ini di Web (Skor ≥ 70, Anti Pisau Jatuh)** dari `screener.daily_picks`.
-//!    - Begitu muncul koin baru di website, pesan HTML rapi langsung terkirim otomatis ke Telegram (< 1 detik)!
-//! 2. **Otomatis Kirim Saat Pasar Dunia Baru OPEN (WIB):**
-//!    - Sesi Asia (`07:00 WIB`), Sesi Eropa/London (`14:00 WIB`), & Sesi Amerika/Wall Street + Overlap Emas (`20:30 WIB`).
-//!    - Jendela buka 15 menit (`0..=14` menit) + deduplikasi hash satu-arah agar tahan keterlambatan cron GitHub Actions.
-//!    - Selalu melampirkan **Top 3 Koin Penguat Buy Live Indodax** (disaring ketat: wajib hijau sehat & volume ≥ Rp 1M).
-//! 3. **Format Pesan Telegram HTML Menarik & Enak Dibaca:**
-//!    - Harga Rupiah dengan pemisah ribuan (`Rp 1.450.250`), struktur pohon rapi (`├`, `└`), teks tebal, & HTML escape aman.
-//! 4. **Keamanan Zero-Database Multi-Pengguna + Mode Owner 24 Jam:**
-//!    - Tanpa nomor HP, tanpa database, tanpa log plaintext, rate-limit hash FNV-1a, & teks 100% dari server Indodax.
+//! Prinsip **1 Sumber Kebenaran Tunggal (Single Source of Truth)**:
+//! - Bot Telegram HANYA mengirim Bubble **Saran Buy Realtime** jika koin tersebut benar-benar lulus ketat
+//!   **6/6 Gerbang Anti-Minus (`forecast.actionable_buys`)** — 100% identik dengan Radar Saran Buy Resmi di Website!
+//! - Jika di website tertulis `0 Koin Saran Buy Resmi`, maka Telegram TIDAK AKAN pernah mengirim Saran Buy palsu.
+//! - **2 Bubble Terpisah (Tidak Pernah Digabung):**
+//!   1. **Bubble Pasar Dunia OPEN:** Otomatis terkirim tepat saat jam buka pasar (`07:00` Asia · `14:00` Eropa/London ·
+//!      `20:30` Wall Street/Overlap WIB) lengkap dengan Top 3 Penguat Buy Live Indodax.
+//!   2. **Bubble Saran Buy Realtime (6/6 Gerbang):** Otomatis terkirim seketika saat ada koin lulus 6/6 Gerbang di website.
+//! - **Keamanan Zero-Database:** Tanpa nomor HP, tanpa database, tanpa log plaintext, rate-limit hash FNV-1a, & HTML escape aman.
 
-use crate::build_screener_response;
 use crate::forecast::build_forecast_response;
 use crate::indodax_client::{ClientError, IndodaxClient};
-use crate::models::{parse_value_to_f64, DailyBuyPick, IndodaxSummariesRaw};
+use crate::models::{parse_value_to_f64, ForecastCoin, IndodaxSummariesRaw};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -27,7 +21,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 static ALERT_HTTP: OnceLock<Client> = OnceLock::new();
-/// Cooldown anti-spam sinyal Buy berbasis HASH SATU-ARAH (bukan Chat ID plaintext!).
+/// Cooldown anti-spam sinyal Buy 6/6 berbasis HASH SATU-ARAH (bukan Chat ID plaintext!).
 static ALERT_COOLDOWN: OnceLock<Mutex<HashMap<u64, i64>>> = OnceLock::new();
 /// Cooldown anti-spam notifikasi Sesi Pasar Baru Open — maks 1 pesan per (user, hari WIB, sesi).
 static SESSION_OPEN_COOLDOWN: OnceLock<Mutex<HashMap<u64, i64>>> = OnceLock::new();
@@ -35,7 +29,6 @@ static SESSION_OPEN_COOLDOWN: OnceLock<Mutex<HashMap<u64, i64>>> = OnceLock::new
 static TEST_RATE_LIMIT: OnceLock<Mutex<HashMap<u64, i64>>> = OnceLock::new();
 
 const GATE6_COOLDOWN_SECS: i64 = 1800; // 30 menit per koin Buy 6/6
-const DAILY_PICK_COOLDOWN_SECS: i64 = 2700; // 45 menit per koin Saran Buy Hari Ini
 const SESSION_COOLDOWN_SECS: i64 = 7200; // 2 jam (anti duplikat saat jendela buka sesi)
 const TEST_COOLDOWN_SECS: i64 = 15; // 15 detik
 const DASHBOARD_URL: &str = "https://crypto-web-swart.vercel.app";
@@ -327,7 +320,7 @@ fn active_sessions_wib(minutes_of_day: u32) -> Vec<&'static GlobalSessionDef> {
         .collect()
 }
 
-/// Menyaring Top 3 koin penguat Buy dari sesi pasar yang sedang OPEN berdasarkan data LIVE Indodax.
+/// Menyaring Top 3 koin penguat likuiditas dari sesi pasar yang sedang OPEN berdasarkan data LIVE Indodax.
 /// Wajib hijau sehat (+0.2% s/d +12%), volume ≥ Rp 1 Miliar, spread tipis ≤ 0.45%, & bukan jebakan dump!
 fn compute_session_coin_boosters(
     open_sessions: &[&GlobalSessionDef],
@@ -451,34 +444,68 @@ fn format_open_sessions_html(
     lines.join("\n")
 }
 
-/// Merangkai blok HTML rapi untuk koin Saran Buy Hari Ini yang muncul di website.
-fn format_daily_picks_html(picks: &[DailyBuyPick]) -> String {
-    let mut lines: Vec<String> = Vec::new();
-    lines.push("🎯 <b>SARAN BUY HARI INI DI WEB (Skor ≥ 70)</b>".to_string());
-    for pick in picks {
-        lines.push(format!(
-            "\n🔥 <b>{}</b> — Skor <b>{}/100</b> (<i>{}</i>)\n\
-            ├ Harga Live  : <code>{}</code> ({:+.2}%)\n\
+/// Merangkai Bubble 2 khusus SARAN BUY RESMI 6/6 GERBANG (100% identik dengan Radar Website!).
+fn format_official_buy_bubble_html(
+    wib_h: u32,
+    wib_m: u32,
+    open_session_names: &[String],
+    green_pct: u8,
+    buys: &[ForecastCoin],
+) -> String {
+    let active_session_tag = if open_session_names.is_empty() {
+        "Subuh Tenang".to_string()
+    } else {
+        open_session_names.join(" + ")
+    };
+
+    let mut sections: Vec<String> = Vec::new();
+    sections.push(format!(
+        "🚀 <b>SARAN BUY RESMI — LULUS 6/6 GERBANG</b>\n\
+        <i>⏰ {:02}:{:02} WIB · Sesi Aktif: {} · {}% Hijau</i>\n\
+        ━━━━━━━━━━━━━━━━━━",
+        wib_h,
+        wib_m,
+        escape_html(&active_session_tag),
+        green_pct
+    ));
+
+    let mut coin_blocks: Vec<String> = Vec::new();
+    for coin in buys {
+        coin_blocks.push(format!(
+            "💎 <b>{}</b> — Skor <b>{}/100</b> (<i>{}</i>)\n\
+            ├ Harga Live   : <code>{}</code> ({:+.2}%)\n\
             ├ 🎯 Antre Limit : <code>{}</code>\n\
-            ├ 💰 Target TP   : <code>{}</code> (<b>+{:.1}%</b> · Net +{:.1}%)\n\
-            ├ 🛡️ Stop Loss  : <code>{}</code> (<b>-{:.1}%</b> · R:R 1:{:.2})\n\
-            └ 📝 <i>{}</i>",
-            escape_html(&pick.symbol),
-            pick.score,
-            escape_html(&pick.setup_label),
-            format_idr_pretty(pick.last_price),
-            pick.change_24h_percent,
-            format_idr_pretty(pick.entry_price),
-            format_idr_pretty(pick.take_profit_price),
-            pick.take_profit_pct,
-            pick.net_profit_pct,
-            format_idr_pretty(pick.stop_loss_price),
-            pick.stop_loss_pct,
-            pick.risk_reward,
-            escape_html(&pick.reason)
+            ├ 💰 Target TP 1 : <code>{}</code> (<b>+{:.1}%</b>)\n\
+            ├ 🏁 Target TP 2 : <code>{}</code> (<b>+{:.1}%</b>)\n\
+            ├ 🛡️ Stop Loss  : <code>{}</code> (<b>-{:.1}%</b>)\n\
+            └ 📊 Backtest 10H: <b>{}/{} Win ({}%)</b>",
+            escape_html(&coin.symbol),
+            coin.confidence_score,
+            escape_html(&coin.eta_label),
+            format_idr_pretty(coin.last_price),
+            coin.change_24h_percent,
+            format_idr_pretty(coin.limit_entry_price),
+            format_idr_pretty(coin.tp1_price),
+            coin.tp1_pct,
+            format_idr_pretty(coin.tp2_price),
+            coin.tp2_pct,
+            format_idr_pretty(coin.sl_price),
+            coin.sl_pct,
+            coin.backtest_wins,
+            coin.backtest_trades,
+            coin.backtest_win_rate
         ));
     }
-    lines.join("\n")
+    sections.push(coin_blocks.join("\n\n"));
+
+    sections.push(format!(
+        "━━━━━━━━━━━━━━━━━━\n\
+        ⚠️ <i>Wajib pakai <b>Limit Order</b>, maks 50% modal/posisi &amp; disiplin pasang SL!</i>\n\
+        🔗 <a href=\"{}\">Buka Chart &amp; Kunci Posisi di IndodaxPulse</a>",
+        DASHBOARD_URL
+    ));
+
+    sections.join("\n\n")
 }
 
 async fn send_telegram_message_html(
@@ -492,7 +519,7 @@ async fn send_telegram_message_html(
                 .timeout(Duration::from_secs(6))
                 .pool_max_idle_per_host(4)
                 .pool_idle_timeout(Duration::from_secs(20))
-                .user_agent("IndodaxPulse-TelegramAlert/2.0")
+                .user_agent("IndodaxPulse-TelegramAlert/2.1")
                 .build()
                 .unwrap_or_else(|_| Client::new())
         })
@@ -547,11 +574,11 @@ async fn send_telegram_message_html(
 /// Mode pengiriman notifikasi Telegram yang diizinkan server (100% tanpa teks kustom pengguna).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TelegramDispatchMode {
-    /// Pesan uji koneksi + snapshot live Pasar Dunia OPEN, Penguat Buy, & Saran Buy aktif saat ini.
+    /// Pesan uji koneksi + snapshot live Pasar Dunia OPEN (dan Bubble 2 hanya bila ada Saran Buy 6/6 aktif di web).
     Test,
     /// Snapshot instan Pasar Dunia OPEN + Penguat Buy live Indodax.
     SessionSnapshot,
-    /// Pemantauan 100% OTOMATIS (kirim saat Sesi Pasar BARU OPEN, Koin Buy 6/6 baru, atau Saran Buy Web baru).
+    /// Pemantauan 100% OTOMATIS (Bubble 1 saat Pasar OPEN, Bubble 2 HANYA bila ada koin lulus 6/6 di web).
     RealtimeSignal,
 }
 
@@ -619,28 +646,37 @@ pub async fn dispatch_telegram_alert(
         }
 
         let indodax_client = IndodaxClient::new()?;
-        let (summaries_res, screener_res) =
-            tokio::join!(indodax_client.fetch_summaries(), build_screener_response());
+        let (summaries_res, forecast_res) =
+            tokio::join!(indodax_client.fetch_summaries(), build_forecast_response());
         let summaries = summaries_res.unwrap_or_default();
         let boosters = compute_session_coin_boosters(&open_sessions, &summaries);
         let session_html = format_open_sessions_html(&open_sessions, &boosters);
 
-        let mut top_picks: Vec<DailyBuyPick> = screener_res
-            .map(|s| s.daily_picks)
+        let official_buys: Vec<ForecastCoin> = forecast_res
+            .as_ref()
+            .map(|f| f.actionable_buys.iter().take(2).cloned().collect())
             .unwrap_or_default();
-        top_picks.truncate(2);
+        let green_pct = forecast_res
+            .as_ref()
+            .map(|f| f.market_health.indodax_green_pct)
+            .unwrap_or(50);
 
-        // Bubble 1: Khusus Status Pasar Dunia OPEN + Penguat Buy Live (TIDAK dicampur kartu Saran Buy)
+        // Bubble 1: Khusus Konfirmasi + Pasar Dunia OPEN (TIDAK dicampur kartu Saran Buy)
         let session_bubble = if mode == TelegramDispatchMode::Test {
+            let buy_status_note = if official_buys.is_empty() {
+                "Saat ini <b>0 koin</b> lulus ketat 6/6 Gerbang di website — bot otomatis standby &amp; langsung mengirim bubble Buy begitu ada koin lolos."
+            } else {
+                "Saat ini ada koin lulus 6/6 Gerbang di website — detailnya dikirim di bubble terpisah di bawah ini."
+            };
             format!(
                 "✅ <b>INDODAXPULSE — BOT REALTIME AKTIF!</b>\n\
-                <i>⏰ {:02}:{:02} WIB · Instan &lt; 1 Detik · 2 Bubble Terpisah</i>\n\
+                <i>⏰ {:02}:{:02} WIB · Instan &lt; 1 Detik · 100% Sinkron Website</i>\n\
                 ━━━━━━━━━━━━━━━━━━\n\n\
                 {}\n\n\
                 ━━━━━━━━━━━━━━━━━━\n\
-                🤖 <i>Pasar Open &amp; Saran Buy selalu dikirim otomatis sebagai <b>bubble terpisah</b>.</i>\n\
+                🤖 <i>{}</i>\n\
                 🛡️ <i>Bot tidak pernah meminta OTP, PIN, atau akses akun Indodax Anda.</i>",
-                wib_h, wib_m, session_html
+                wib_h, wib_m, session_html, buy_status_note
             )
         } else {
             format!(
@@ -656,28 +692,18 @@ pub async fn dispatch_telegram_alert(
 
         send_telegram_message_html(&bot_token, &chat_id, &session_bubble).await?;
 
-        // Bubble 2 (terpisah!) bila sedang ada Saran Buy aktif di web saat mode Test
-        if mode == TelegramDispatchMode::Test && !top_picks.is_empty() {
-            let active_session_tag = if open_session_names.is_empty() {
-                "Subuh Tenang".to_string()
-            } else {
-                open_session_names.join(" + ")
-            };
-            let buy_preview_bubble = format!(
-                "🎯 <b>SARAN BUY AKTIF DI WEB SAAT INI</b>\n\
-                <i>⏰ {:02}:{:02} WIB · Sesi Aktif: {}</i>\n\
-                ━━━━━━━━━━━━━━━━━━\n\n\
-                {}\n\n\
-                ━━━━━━━━━━━━━━━━━━\n\
-                ⚠️ <i>Wajib <b>Limit Order</b>, maks 50% modal/posisi &amp; disiplin SL!</i>\n\
-                🔗 <a href=\"{}\">Buka Chart &amp; Eksekusi Sekarang</a>",
+        // Bubble 2 (HANYA dikirim jika benar-benar ada koin lulus 6/6 Gerbang di website!)
+        let mut sent_count = 1usize;
+        if mode == TelegramDispatchMode::Test && !official_buys.is_empty() {
+            let buy_bubble = format_official_buy_bubble_html(
                 wib_h,
                 wib_m,
-                escape_html(&active_session_tag),
-                format_daily_picks_html(&top_picks),
-                DASHBOARD_URL
+                &open_session_names,
+                green_pct,
+                &official_buys,
             );
-            send_telegram_message_html(&bot_token, &chat_id, &buy_preview_bubble).await?;
+            send_telegram_message_html(&bot_token, &chat_id, &buy_bubble).await?;
+            sent_count = 2;
         }
 
         let alerted_pairs = if mode == TelegramDispatchMode::Test {
@@ -687,34 +713,25 @@ pub async fn dispatch_telegram_alert(
         };
         return Ok(AlertCheckResult {
             sent: true,
-            sent_count: if mode == TelegramDispatchMode::Test && !top_picks.is_empty() {
-                2
-            } else {
-                1
-            },
+            sent_count,
             alerted_pairs,
             open_sessions: open_session_names,
             skipped_cooldown: 0,
             market_regime: "Live Snapshot".to_string(),
-            message: "Telegram aktif! Pasar Open & Saran Buy otomatis dikirim terpisah dalam < 1 detik."
+            message: "Telegram aktif! 100% sinkron dengan Radar Saran Buy 6/6 di website."
                 .to_string(),
             checked_at: now,
         });
     }
 
-    // Mode 100% OTOMATIS (`RealtimeSignal`): pantau 3 pemicu secara paralel!
+    // Mode 100% OTOMATIS (`RealtimeSignal`):
+    // 1 SUMBER KEBENARAN TUNGGAL = `forecast.actionable_buys` (6/6 Gerbang Anti-Minus) + Jam Buka Pasar Dunia!
     let indodax_client = IndodaxClient::new()?;
-    let (forecast_res, screener_res, summaries_res) = tokio::join!(
-        build_forecast_response(),
-        build_screener_response(),
-        indodax_client.fetch_summaries()
-    );
+    let (forecast_res, summaries_res) =
+        tokio::join!(build_forecast_response(), indodax_client.fetch_summaries());
 
     let forecast = forecast_res?;
     let summaries = summaries_res.unwrap_or_default();
-    let screener_picks = screener_res
-        .map(|s| s.daily_picks)
-        .unwrap_or_default();
     let regime = forecast.market_health.regime_label.clone();
     let boosters = compute_session_coin_boosters(&open_sessions, &summaries);
 
@@ -738,8 +755,8 @@ pub async fn dispatch_telegram_alert(
         }
     }
 
-    // 2. Cek koin baru lulus ketat 6/6 Gerbang Multi-TF (`forecast.actionable_buys`)
-    let mut fresh_buys = Vec::new();
+    // 2. Cek koin baru lulus ketat 6/6 Gerbang Anti-Minus (`forecast.actionable_buys`)
+    let mut fresh_buys: Vec<ForecastCoin> = Vec::new();
     let mut skipped_cooldown = 0usize;
     if let Ok(guard) = ALERT_COOLDOWN
         .get_or_init(|| Mutex::new(HashMap::new()))
@@ -757,29 +774,7 @@ pub async fn dispatch_telegram_alert(
         }
     }
 
-    // 3. Cek koin baru di "Saran Buy Hari Ini" di website (`screener.daily_picks`)
-    let mut fresh_daily_picks: Vec<DailyBuyPick> = Vec::new();
-    if let Ok(guard) = ALERT_COOLDOWN
-        .get_or_init(|| Mutex::new(HashMap::new()))
-        .lock()
-    {
-        for pick in &screener_picks {
-            // Hindari duplikat bila koin yang sama sudah masuk daftar 6/6 Gerbang
-            if fresh_buys.iter().any(|c| c.pair == pick.pair) {
-                continue;
-            }
-            let cooldown_key = hash_key(&format!("{}:pick:{}", chat_hash, pick.pair));
-            if let Some(&last_sent) = guard.get(&cooldown_key) {
-                if now - last_sent < DAILY_PICK_COOLDOWN_SECS {
-                    skipped_cooldown += 1;
-                    continue;
-                }
-            }
-            fresh_daily_picks.push(pick.clone());
-        }
-    }
-
-    if fresh_buys.is_empty() && fresh_daily_picks.is_empty() && newly_opened_sessions.is_empty() {
+    if fresh_buys.is_empty() && newly_opened_sessions.is_empty() {
         return Ok(AlertCheckResult {
             sent: false,
             sent_count: 0,
@@ -787,16 +782,14 @@ pub async fn dispatch_telegram_alert(
             open_sessions: open_session_names,
             skipped_cooldown,
             market_regime: regime,
-            message: "Belum ada sinyal Buy baru atau pergantian jam buka sesi pasar — standby otomatis."
+            message: "0 Saran Buy Resmi 6/6 baru & belum ada pergantian jam buka sesi pasar — standby."
                 .to_string(),
             checked_at: now,
         });
     }
 
-    // Kirim sebagai 2 BUBBLE TERPISAH agar rapi, fokus, & tidak tercampur!
+    // Kirim sebagai 2 BUBBLE TERPISAH agar rapi, fokus, & 100% sinkron dengan website!
     fresh_buys.truncate(2);
-    fresh_daily_picks.truncate(2);
-
     let mut alerted_pairs: Vec<String> = Vec::new();
     let mut bubbles_sent: usize = 0;
 
@@ -810,7 +803,7 @@ pub async fn dispatch_telegram_alert(
             ━━━━━━━━━━━━━━━━━━\n\n\
             {}\n\n\
             ━━━━━━━━━━━━━━━━━━\n\
-            💡 <i>Sesi baru dibuka — pantau arus likuiditas &amp; tunggu sinyal Buy otomatis di bubble terpisah.</i>\n\
+            💡 <i>Sesi baru dibuka — sinyal Buy resmi hanya dikirim di bubble terpisah jika ada koin lulus 6/6 Gerbang di website.</i>\n\
             🔗 <a href=\"{}\">Buka Dashboard IndodaxPulse</a>",
             primary.emoji,
             escape_html(&joined.join(" + ").to_ascii_uppercase()),
@@ -843,77 +836,19 @@ pub async fn dispatch_telegram_alert(
         }
     }
 
-    // BUBBLE 2: Khusus SARAN BUY REALTIME (Fokus Entry Limit, TP, SL — Tanpa Blok Panjang Sesi Pasar!)
-    if !fresh_buys.is_empty() || !fresh_daily_picks.is_empty() {
-        let active_session_tag = if open_session_names.is_empty() {
-            "Subuh Tenang".to_string()
-        } else {
-            open_session_names.join(" + ")
-        };
+    // BUBBLE 2: Khusus SARAN BUY RESMI 6/6 GERBANG (100% identik dengan website!)
+    if !fresh_buys.is_empty() {
+        for coin in &fresh_buys {
+            alerted_pairs.push(coin.symbol.clone());
+        }
 
-        let buy_header = if !fresh_buys.is_empty() {
-            "🚀 <b>SINYAL BUY REALTIME — PRIORITAS 6/6</b>"
-        } else {
-            "🎯 <b>SARAN BUY REALTIME — INDODAX</b>"
-        };
-
-        let mut buy_sections: Vec<String> = Vec::new();
-        buy_sections.push(format!(
-            "{}\n<i>⏰ {:02}:{:02} WIB · Sesi Aktif: {} · {}% Hijau</i>\n━━━━━━━━━━━━━━━━━━",
-            buy_header,
+        let buy_bubble = format_official_buy_bubble_html(
             wib_h,
             wib_m,
-            escape_html(&active_session_tag),
-            forecast.market_health.indodax_green_pct
-        ));
-
-        if !fresh_buys.is_empty() {
-            let mut g6_lines: Vec<String> = Vec::new();
-            g6_lines.push("💎 <b>LULUS KETAT 6/6 GERBANG ANTI-MINUS</b>".to_string());
-            for coin in &fresh_buys {
-                alerted_pairs.push(coin.symbol.clone());
-                g6_lines.push(format!(
-                    "\n🚀 <b>{}</b> — Skor <b>{}/100</b> (<i>{}</i>)\n\
-                    ├ Harga Live   : <code>{}</code>\n\
-                    ├ 🎯 Antre Limit : <code>{}</code>\n\
-                    ├ 💰 Target TP 1 : <code>{}</code> (<b>+{:.1}%</b>)\n\
-                    ├ 🏁 Target TP 2 : <code>{}</code> (<b>+{:.1}%</b>)\n\
-                    ├ 🛡️ Stop Loss  : <code>{}</code> (<b>-{:.1}%</b>)\n\
-                    └ 📊 Backtest 10H: <b>{}/{} Win ({}%)</b>",
-                    escape_html(&coin.symbol),
-                    coin.confidence_score,
-                    escape_html(&coin.eta_label),
-                    format_idr_pretty(coin.last_price),
-                    format_idr_pretty(coin.limit_entry_price),
-                    format_idr_pretty(coin.tp1_price),
-                    coin.tp1_pct,
-                    format_idr_pretty(coin.tp2_price),
-                    coin.tp2_pct,
-                    format_idr_pretty(coin.sl_price),
-                    coin.sl_pct,
-                    coin.backtest_wins,
-                    coin.backtest_trades,
-                    coin.backtest_win_rate
-                ));
-            }
-            buy_sections.push(g6_lines.join("\n"));
-        }
-
-        if !fresh_daily_picks.is_empty() {
-            for pick in &fresh_daily_picks {
-                alerted_pairs.push(pick.symbol.clone());
-            }
-            buy_sections.push(format_daily_picks_html(&fresh_daily_picks));
-        }
-
-        buy_sections.push(format!(
-            "━━━━━━━━━━━━━━━━━━\n\
-            ⚠️ <i>Wajib pakai <b>Limit Order</b>, maks 50% modal/posisi &amp; disiplin pasang SL!</i>\n\
-            🔗 <a href=\"{}\">Buka Chart &amp; Eksekusi di IndodaxPulse</a>",
-            DASHBOARD_URL
-        ));
-
-        let buy_bubble = buy_sections.join("\n\n");
+            &open_session_names,
+            forecast.market_health.indodax_green_pct,
+            &fresh_buys,
+        );
         send_telegram_message_html(&bot_token, &chat_id, &buy_bubble).await?;
         bubbles_sent += 1;
 
@@ -928,10 +863,6 @@ pub async fn dispatch_telegram_alert(
                 let k = hash_key(&format!("{}:g6:{}", chat_hash, coin.pair));
                 guard.insert(k, now);
             }
-            for pick in &fresh_daily_picks {
-                let k = hash_key(&format!("{}:pick:{}", chat_hash, pick.pair));
-                guard.insert(k, now);
-            }
         }
     }
 
@@ -943,7 +874,7 @@ pub async fn dispatch_telegram_alert(
         skipped_cooldown,
         market_regime: regime,
         message: if bubbles_sent >= 2 {
-            "2 bubble terpisah (Pasar Open & Saran Buy Realtime) berhasil dikirim ke Telegram!"
+            "2 bubble terpisah (Pasar Open & Saran Buy Resmi 6/6) berhasil dikirim ke Telegram!"
                 .to_string()
         } else {
             "Notifikasi realtime Telegram berhasil dikirim!".to_string()

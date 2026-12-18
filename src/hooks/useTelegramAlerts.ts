@@ -1,11 +1,10 @@
 /**
  * Custom hook Multi-Pengguna Telegram Bot 100% OTOMATIS (< 1 Detik) + Alarm Suara 0 Detik.
  *
- * 3 Pemicu Otomatis (Tanpa Perlu Klik Manual):
- * 1. Begitu ada koin baru muncul di **Saran Buy 6/6 Gerbang** (`forecast.actionableBuys`) -> langsung kirim Telegram!
- * 2. Begitu ada koin baru muncul di **Saran Buy Hari Ini di Web** (`dailyPicks`) -> langsung kirim Telegram!
- * 3. Begitu **Sesi Pasar Dunia baru OPEN** (`07:00` Asia · `14:00` Eropa/London · `20:30` Wall Street/Overlap WIB)
- *    -> langsung kirim alarm Pasar Open + Top 3 Penguat Buy Live ke Telegram!
+ * Prinsip 1 Sumber Kebenaran Tunggal (Single Source of Truth):
+ * 1. HANYA mengirim Bubble Saran Buy jika koin benar-benar lulus ketat **6/6 Gerbang Anti-Minus**
+ *    (`forecast.actionableBuys`) — 100% identik dengan Radar Saran Buy Resmi di website!
+ * 2. Otomatis mengirim Bubble Pasar Open tepat saat jam buka pasar dunia (07:00 Asia · 14:00 Eropa · 20:30 AS/Overlap WIB).
  *
  * Keamanan & Privasi Zero-Database:
  * - TIDAK PERNAH meminta nomor telepon pengguna — cukup Chat ID Telegram.
@@ -13,7 +12,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { DailyBuyPick, ForecastResponse } from '../types/market';
+import type { ForecastResponse } from '../types/market';
 
 export interface TelegramUserConfig {
   chatId: string;
@@ -32,7 +31,6 @@ const LOCAL_KEY = 'indodax_tg_alert_cfg_v1';
 const SESSION_KEY = 'indodax_tg_alert_sess_v1';
 const SESSION_SENT_KEY = 'indodax_tg_sess_sent_v1';
 const GATE6_COOLDOWN_MS = 30 * 60 * 1000; // 30 menit anti-spam
-const PICK_COOLDOWN_MS = 45 * 60 * 1000; // 45 menit anti-spam
 
 const EMPTY_CONFIG: TelegramUserConfig = {
   chatId: '',
@@ -165,10 +163,7 @@ function saveSentSessions(keys: string[]): void {
   }
 }
 
-export function useTelegramAlerts(
-  forecast: ForecastResponse | null,
-  dailyPicks: DailyBuyPick[]
-) {
+export function useTelegramAlerts(forecast: ForecastResponse | null) {
   const [config, setConfig] = useState<TelegramUserConfig>(loadConfig);
   const [serverBotStatus, setServerBotStatus] = useState<ServerTelegramStatus>({
     serverBotConfigured: false,
@@ -398,11 +393,10 @@ export function useTelegramAlerts(
     ]
   );
 
-  // 1. OTOMATIS kirim begitu ada koin baru muncul di Saran Buy 6/6 ATAU Saran Buy Hari Ini di web!
+  // 1. OTOMATIS kirim Bubble Saran Buy HANYA bila ada koin baru lulus 6/6 Gerbang di website (100% sinkron!)
   useEffect(() => {
     const buys6 = forecast?.actionableBuys ?? [];
-    const picks = dailyPicks ?? [];
-    if (buys6.length === 0 && picks.length === 0) return;
+    if (buys6.length === 0) return;
 
     const nowMs = Date.now();
     let hasFresh = false;
@@ -415,25 +409,14 @@ export function useTelegramAlerts(
       }
     }
 
-    for (const pick of picks) {
-      const key = `pick:${pick.pair}`;
-      const prev = sentMapRef.current.get(key) ?? 0;
-      if (nowMs - prev >= PICK_COOLDOWN_MS) {
-        hasFresh = true;
-      }
-    }
-
     if (!hasFresh) return;
 
     for (const coin of buys6) {
       sentMapRef.current.set(`g6:${coin.pair}`, nowMs);
     }
-    for (const pick of picks) {
-      sentMapRef.current.set(`pick:${pick.pair}`, nowMs);
-    }
 
-    triggerAutoSignalPush('Saran Buy Web');
-  }, [forecast, dailyPicks, triggerAutoSignalPush]);
+    triggerAutoSignalPush('Saran Buy Resmi 6/6');
+  }, [forecast, triggerAutoSignalPush]);
 
   // 2. OTOMATIS kirim begitu Sesi Pasar Dunia baru OPEN (07:00 Asia · 14:00 Eropa · 20:30 AS/Overlap WIB)
   useEffect(() => {

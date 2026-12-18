@@ -157,7 +157,7 @@ export const App: React.FC = () => {
     toggleSoundEnabled: toggleTgSoundEnabled,
     clearConfig: clearTgConfig,
     sendTestAlert: sendTestTg,
-  } = useTelegramAlerts(forecast, dailyPicks);
+  } = useTelegramAlerts(forecast);
 
   const activeCoin = useMemo(() => {
     const fromScreener = screener.find((c) => c.pair === selectedPair);
@@ -228,7 +228,7 @@ export const App: React.FC = () => {
 
   const newsCallsCount = news?.coinCalls?.length ?? 0;
 
-  // Kirim Notifikasi Browser HP otomatis saat ada Saran Buy baru (6/6 Gerbang atau Saran Buy Hari Ini)
+  // Kirim Notifikasi Browser HP otomatis HANYA saat ada Saran Buy Resmi 6/6 (100% sinkron website & Telegram)
   useEffect(() => {
     if (!browserAlertsEnabled) return;
     if (
@@ -244,27 +244,14 @@ export const App: React.FC = () => {
       if (notifiedPairsRef.current.has(key)) continue;
       notifiedPairsRef.current.add(key);
       try {
-        new Notification(`🚀 SARAN BUY 6/6: ${coin.symbol}`, {
+        new Notification(`🚀 SARAN BUY RESMI 6/6: ${coin.symbol}`, {
           body: `Limit Rp ${Math.round(coin.limitEntryPrice).toLocaleString('id-ID')} · TP1 +${coin.tp1Pct.toFixed(1)}% · SL -${coin.slPct.toFixed(1)}%`,
         });
       } catch {
         // Abaikan jika OS memblokir notifikasi
       }
     }
-
-    for (const pick of dailyPicks ?? []) {
-      const key = `pick:${pick.pair}`;
-      if (notifiedPairsRef.current.has(key)) continue;
-      notifiedPairsRef.current.add(key);
-      try {
-        new Notification(`🎯 SARAN BUY WEB: ${pick.symbol} (Skor ${pick.score}/100)`, {
-          body: `Limit Rp ${Math.round(pick.entryPrice).toLocaleString('id-ID')} · TP +${pick.takeProfitPct.toFixed(1)}% · SL -${pick.stopLossPct.toFixed(1)}%`,
-        });
-      } catch {
-        // Abaikan jika OS memblokir notifikasi
-      }
-    }
-  }, [browserAlertsEnabled, forecast, dailyPicks]);
+  }, [browserAlertsEnabled, forecast]);
 
   return (
     <div
@@ -371,14 +358,14 @@ export const App: React.FC = () => {
             >
               <Target className="w-4 h-4" />
               <span>Proyeksi &amp; Saran Buy</span>
-              {(forecast ? forecast.actionableBuys.length : dailyPicks.length) > 0 && (
+              {(forecast?.actionableBuys.length ?? 0) > 0 && (
                 <span
                   className={`text-[11px] font-mono px-1.5 py-0.5 rounded-md ${mainView === 'picks'
                       ? 'bg-emerald-600 text-white'
                       : 'bg-emerald-500/15 text-emerald-400'
                     }`}
                 >
-                  {forecast ? forecast.actionableBuys.length : dailyPicks.length}
+                  {forecast?.actionableBuys.length}
                 </span>
               )}
             </button>
@@ -459,6 +446,33 @@ export const App: React.FC = () => {
             {isTgConfigured && tgConfig.enabled ? 'Atur Bot' : 'Pasang Bot'}
           </button>
         </div>
+
+        {/* Banner Global Sinkron 100% dengan Telegram bila ada Saran Buy Resmi 6/6 Aktif */}
+        {(forecast?.actionableBuys.length ?? 0) > 0 && mainView !== 'picks' && (
+          <div className="rounded-2xl border border-emerald-500/40 bg-gradient-to-r from-emerald-500/15 via-emerald-500/10 to-sky-500/10 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2 text-xs text-emerald-100">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-500 text-zinc-950 font-extrabold text-[11px]">
+                SARAN BUY RESMI 6/6 ({forecast?.actionableBuys.length})
+              </span>
+              <span className="font-semibold">
+                {(forecast?.actionableBuys ?? []).map((c) => c.symbol).join(' · ')}
+              </span>
+              <span className="text-emerald-200/80 hidden sm:inline">
+                (100% sinkron dengan notifikasi Telegram)
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setMainView('picks');
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              className="px-3.5 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-bold text-xs shrink-0"
+            >
+              Lihat Harga Entry &amp; TP/SL →
+            </button>
+          </div>
+        )}
 
         {/* Posisi Buy Terkunci Permanen (tampil di semua tab sampai user tutup sendiri) */}
         <LockedBuyPositionsBar
@@ -760,7 +774,7 @@ export const App: React.FC = () => {
           >
             <Target className="w-5 h-5" />
             <span>Proyeksi</span>
-            {(forecast ? forecast.actionableBuys.length : dailyPicks.length) > 0 && (
+            {(forecast?.actionableBuys.length ?? 0) > 0 && (
               <span className="absolute top-1 right-4 w-2 h-2 rounded-full bg-emerald-400" />
             )}
           </button>
