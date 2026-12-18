@@ -1,42 +1,52 @@
-//! Modul Pengingat Buy WhatsApp via CallMeBot yang Dikeraskan Keamanannya
-//! Mendukung 2 mode aman tanpa menyimpan nomor pengguna di database mana pun (Zero-Retention):
+//! Modul Pengingat Buy Instan via Telegram Bot Resmi (< 1 Detik, Gratis Selamanya, Tanpa Nomor HP).
 //!
-//! 1. **Mode Multi-Pengguna di Website (Zero-Database Privacy):**
-//!    - Setiap pengunjung memasukkan nomor WA & API Key CallMeBot pribadinya sendiri langsung di website.
-//!    - Data disimpan HANYA di perangkat/browser pengguna masing-masing — TIDAK PERNAH disimpan di server,
-//!      TIDAK ada database nomor, sehingga mustahil terjadi kebocoran nomor antar pengguna.
-//!    - Dikirim melalui body POST HTTPS terenkripsi (bukan query URL), dicek Same-Origin, di-rate-limit
-//!      berbasis hash satu-arah (bukan nomor plaintext!), dan teks pesan 100% dibangkitkan server dari data
-//!      resmi Indodax (anti-phishing / anti-spam).
-//! 2. **Mode Pemilik 24 Jam (Server Environment Variables + GitHub Actions):**
-//!    - Menggunakan `CALLMEBOT_PHONE`, `CALLMEBOT_APIKEY`, & `ALERT_CRON_SECRET` di Vercel Env Vars
-//!      dengan verifikasi token constant-time.
+//! Arsitektur Zero-Database & Multi-Pengguna:
+//! 1. **Mode Multi-Pengguna di Website (Zero-Storage Privacy):**
+//!    - Pengunjung TIDAK PERLU memasukkan nomor telepon sama sekali — cukup `Chat ID` Telegram
+//!      (dan opsional `Bot Token` pribadi bila server belum memasang `TELEGRAM_BOT_TOKEN`).
+//!    - Data hanya disimpan di perangkat/browser pengguna masing-masing — TIDAK PERNAH disimpan di server/DB.
+//!    - Dikirim lewat `POST` JSON HTTPS terenkripsi, divalidasi Same-Origin, di-rate-limit berbasis hash
+//!      satu-arah (bukan Chat ID plaintext!), dan teks pesan 100% dibangkitkan server dari data resmi Indodax.
+//! 2. **Mode Pemilik 24 Jam (Vercel Environment Variables + GitHub Actions):**
+//!    - Membaca `TELEGRAM_BOT_TOKEN` & `TELEGRAM_CHAT_ID` dari Vercel Env dengan verifikasi
+//!      `ALERT_CRON_SECRET` secara constant-time.
 
 use crate::forecast::build_forecast_response;
 use crate::indodax_client::{ClientError, IndodaxClient};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 static ALERT_HTTP: OnceLock<Client> = OnceLock::new();
-/// Cooldown anti-spam berbasis HASH SATU-ARAH (bukan nomor WA asli!) — maks 1 pesan/30 menit per (user, koin).
+/// Cooldown anti-spam berbasis HASH SATU-ARAH (bukan Chat ID plaintext!) — maks 1 pesan/30 menit per (user, koin).
 static ALERT_COOLDOWN: OnceLock<Mutex<HashMap<u64, i64>>> = OnceLock::new();
-/// Rate-limit tombol Tes WA berbasis HASH SATU-ARAH — maks 1 tes/60 detik per pengguna.
+/// Rate-limit tombol Tes Telegram berbasis HASH SATU-ARAH — maks 1 tes/15 detik per pengguna.
 static TEST_RATE_LIMIT: OnceLock<Mutex<HashMap<u64, i64>>> = OnceLock::new();
 
 const ALERT_COOLDOWN_SECS: i64 = 1800; // 30 menit
-const TEST_COOLDOWN_SECS: i64 = 60; // 60 detik
+const TEST_COOLDOWN_SECS: i64 = 15; // 15 detik
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct UserAlertRequest {
-    pub phone: String,
-    pub apikey: String,
-    /// Hanya menerima `"test"` atau `"signal"`. Server menolak teks kustom demi mencegah phishing/spam.
+pub struct TelegramAlertRequest {
+    #[serde(default)]
+    pub chat_id: String,
+    /// Opsional: jika dikosongkan, server otomatis menggunakan `TELEGRAM_BOT_TOKEN` resmi situs.
+    #[serde(default)]
+    pub bot_token: String,
+    /// Hanya menerima `"status"`, `"test"`, atau `"signal"`. Server menolak teks kustom (anti-phishing).
     #[serde(default)]
     pub mode: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TelegramBotStatus {
+    pub server_bot_configured: bool,
+    pub bot_username: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -51,7 +61,13 @@ pub struct AlertCheckResult {
     pub checked_at: i64,
 }
 
-/// Hash satu-arah FNV-1a 64-bit agar memori rate-limit server TIDAK PERNAH menyimpan nomor WA plaintext.
+#[derive(Debug, Deserialize)]
+struct TelegramApiError {
+    #[serde(default)]
+    description: String,
+}
+
+/// Hash satu-arah FNV-1a 64-bit agar memori rate-limit server TIDAK PERNAH menyimpan Chat ID plaintext.
 fn hash_key(input: &str) -> u64 {
     let mut hash: u64 = 0xcbf29ce484222325;
     for &b in input.as_bytes() {
@@ -75,43 +91,75 @@ pub fn constant_time_eq(a: &str, b: &str) -> bool {
     diff == 0
 }
 
-/// Validasi & normalisasi nomor WhatsApp (menerima `08...` -> `628...` atau `628...`, hanya 8–16 digit).
-pub fn sanitize_phone(raw: &str) -> Option<String> {
-    let mut digits: String = raw.chars().filter(|c| c.is_ascii_digit()).collect();
-    if digits.starts_with('0') && digits.len() >= 9 {
-        digits = format!("62{}", &digits[1..]);
-    }
-    if (8..=16).contains(&digits.len()) {
-        Some(digits)
-    } else {
-        None
-    }
-}
-
-/// Validasi ketat API key CallMeBot (hanya alfanumerik aman, 4–32 karakter).
-pub fn sanitize_apikey(raw: &str) -> Option<String> {
+/// Validasi ketat Telegram Chat ID (angka 5–20 digit, boleh diawali `-` untuk grup/channel).
+pub fn sanitize_telegram_chat_id(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
-    if (4..=32).contains(&trimmed.len()) && trimmed.chars().all(|c| c.is_ascii_alphanumeric()) {
-        Some(trimmed.to_string())
+    if trimmed.is_empty() {
+        return None;
+    }
+    let (prefix, digits) = if let Some(rest) = trimmed.strip_prefix('-') {
+        ("-", rest)
+    } else {
+        ("", trimmed)
+    };
+    if (5..=20).contains(&digits.len()) && digits.chars().all(|c| c.is_ascii_digit()) {
+        Some(format!("{}{}", prefix, digits))
     } else {
         None
     }
 }
 
-/// Percent-encoding RFC 3986 murni Rust tanpa ketergantungan crate eksternal.
-fn percent_encode(input: &str) -> String {
-    let mut out = String::with_capacity(input.len() * 2);
-    for &b in input.as_bytes() {
-        let is_unreserved = b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~');
-        if is_unreserved {
-            out.push(b as char);
-        } else if b == b' ' {
-            out.push('+');
-        } else {
-            out.push_str(&format!("%{:02X}", b));
-        }
+/// Validasi ketat Telegram Bot Token format `@BotFather` (`<angka>:<alfanumerik_- >`) untuk mencegah path traversal/SSRF.
+pub fn sanitize_telegram_bot_token(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    let mut parts = trimmed.split(':');
+    let id_part = parts.next()?;
+    let secret_part = parts.next()?;
+    if parts.next().is_some() {
+        return None;
     }
-    out
+    let valid_id = (6..=15).contains(&id_part.len()) && id_part.chars().all(|c| c.is_ascii_digit());
+    let valid_secret = (20..=64).contains(&secret_part.len())
+        && secret_part
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+
+    if valid_id && valid_secret {
+        Some(format!("{}:{}", id_part, secret_part))
+    } else {
+        None
+    }
+}
+
+/// Validasi username publik bot Telegram (hanya alfanumerik & underscore, tanpa token).
+fn sanitize_bot_username(raw: &str) -> Option<String> {
+    let clean = raw.trim().trim_start_matches('@');
+    if (5..=32).contains(&clean.len())
+        && clean
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_')
+    {
+        Some(clean.to_string())
+    } else {
+        None
+    }
+}
+
+/// Status publik non-sensitif: memberi tahu UI apakah pemilik situs sudah memasang `TELEGRAM_BOT_TOKEN`.
+pub fn get_server_bot_status() -> TelegramBotStatus {
+    let server_bot_configured = std::env::var("TELEGRAM_BOT_TOKEN")
+        .ok()
+        .and_then(|v| sanitize_telegram_bot_token(&v))
+        .is_some();
+
+    let bot_username = std::env::var("TELEGRAM_BOT_USERNAME")
+        .ok()
+        .and_then(|v| sanitize_bot_username(&v));
+
+    TelegramBotStatus {
+        server_bot_configured,
+        bot_username,
+    }
 }
 
 fn format_idr_plain(price: f64) -> String {
@@ -127,74 +175,104 @@ fn format_idr_plain(price: f64) -> String {
     }
 }
 
-async fn send_callmebot_whatsapp(
-    phone: &str,
-    apikey: &str,
+async fn send_telegram_message(
+    bot_token: &str,
+    chat_id: &str,
     text: &str,
 ) -> Result<(), ClientError> {
     let client = ALERT_HTTP
         .get_or_init(|| {
             Client::builder()
-                .timeout(Duration::from_secs(7))
-                .pool_max_idle_per_host(2)
-                .pool_idle_timeout(Duration::from_secs(15))
-                .user_agent("IndodaxPulse-Alert/1.0")
+                .timeout(Duration::from_secs(6))
+                .pool_max_idle_per_host(4)
+                .pool_idle_timeout(Duration::from_secs(20))
+                .user_agent("IndodaxPulse-TelegramAlert/1.0")
                 .build()
                 .unwrap_or_else(|_| Client::new())
         })
         .clone();
 
-    // URL tujuan di-hardcode ketat hanya ke CallMeBot resmi (anti-SSRF)
-    let url = format!(
-        "https://api.callmebot.com/whatsapp.php?phone={}&text={}&apikey={}",
-        phone,
-        percent_encode(text),
-        apikey
-    );
+    // URL tujuan di-hardcode ketat hanya ke Telegram Bot API resmi (anti-SSRF)
+    let url = format!("https://api.telegram.org/bot{}/sendMessage", bot_token);
 
     let resp = client
-        .get(&url)
+        .post(&url)
+        .json(&json!({
+            "chat_id": chat_id,
+            "text": text,
+            "disable_web_page_preview": true
+        }))
         .send()
         .await
-        .map_err(|_| ClientError("Gagal menghubungi gateway WhatsApp".to_string()))?;
+        .map_err(|_| ClientError("Gagal menghubungi server resmi Telegram.".to_string()))?;
 
     let status = resp.status();
-    let body_text = resp.text().await.unwrap_or_default().to_ascii_lowercase();
-    if !status.is_success()
-        || body_text.contains("apikey is invalid")
-        || body_text.contains("phone number is not")
-        || body_text.contains("quota exceeded")
+    if status.is_success() {
+        return Ok(());
+    }
+
+    let body_text = resp.text().await.unwrap_or_default();
+    let desc = serde_json::from_str::<TelegramApiError>(&body_text)
+        .map(|e| e.description.to_ascii_lowercase())
+        .unwrap_or_else(|_| body_text.to_ascii_lowercase());
+
+    if status.as_u16() == 401 || desc.contains("unauthorized") {
+        return Err(ClientError(
+            "Bot Token Telegram tidak valid — periksa kembali token dari @BotFather.".to_string(),
+        ));
+    }
+    if desc.contains("bot can't initiate")
+        || desc.contains("chat not found")
+        || desc.contains("bot was blocked")
     {
         return Err(ClientError(
-            "CallMeBot menolak permintaan — pastikan nomor WA & API Key Anda sudah aktif di CallMeBot."
+            "Bot belum diizinkan mengirim ke Chat ID ini — buka bot Telegram Anda lalu tekan START terlebih dahulu."
                 .to_string(),
         ));
     }
 
-    Ok(())
+    Err(ClientError(
+        "Telegram menolak pesan — pastikan Chat ID & Bot Token Anda sudah benar dan bot sudah di-START."
+            .to_string(),
+    ))
 }
 
-/// Inti pengirim pengingat WhatsApp yang dipakai bersama oleh Mode Pemilik (Env Vars)
-/// dan Mode Multi-Pengguna (Stateless Zero-Storage).
-pub async fn dispatch_whatsapp_alert(
-    raw_phone: &str,
-    raw_apikey: &str,
+/// Inti pengirim pengingat Telegram Bot (< 1 detik) untuk Mode Multi-Pengguna & Mode Pemilik 24 Jam.
+pub async fn dispatch_telegram_alert(
+    raw_chat_id: &str,
+    raw_bot_token_opt: Option<&str>,
     is_test: bool,
 ) -> Result<AlertCheckResult, ClientError> {
-    let phone = sanitize_phone(raw_phone)
-        .ok_or_else(|| ClientError("Format nomor WhatsApp tidak valid (gunakan 628xxx atau 08xxx)".to_string()))?;
-    let apikey = sanitize_apikey(raw_apikey)
-        .ok_or_else(|| ClientError("Format API Key CallMeBot tidak valid (4–32 huruf/angka)".to_string()))?;
+    let chat_id = sanitize_telegram_chat_id(raw_chat_id).ok_or_else(|| {
+        ClientError("Format Chat ID Telegram tidak valid (harus angka 5–20 digit, contoh: 123456789).".to_string())
+    })?;
+
+    let token_source = match raw_bot_token_opt.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(user_token) => user_token.to_string(),
+        None => std::env::var("TELEGRAM_BOT_TOKEN").map_err(|_| {
+            ClientError(
+                "Bot Telegram resmi server belum dipasang — masukkan Bot Token pribadi Anda dari @BotFather di form bawah."
+                    .to_string(),
+            )
+        })?,
+    };
+
+    let bot_token = sanitize_telegram_bot_token(&token_source).ok_or_else(|| {
+        ClientError(
+            "Format Bot Token Telegram tidak valid (contoh: 123456789:AAHxxx dari @BotFather)."
+                .to_string(),
+        )
+    })?;
 
     let now = IndodaxClient::now_unix_secs();
-    let phone_hash = hash_key(&phone);
+    let chat_hash = hash_key(&chat_id);
 
     if is_test {
         if let Ok(mut guard) = TEST_RATE_LIMIT
             .get_or_init(|| Mutex::new(HashMap::new()))
             .lock()
         {
-            if let Some(&last_ts) = guard.get(&phone_hash) {
+            if let Some(&last_ts) = guard.get(&chat_hash) {
                 let elapsed = now - last_ts;
                 if elapsed < TEST_COOLDOWN_SECS {
                     return Err(ClientError(format!(
@@ -206,22 +284,24 @@ pub async fn dispatch_whatsapp_alert(
             if guard.len() > 256 {
                 guard.clear();
             }
-            guard.insert(phone_hash, now);
+            guard.insert(chat_hash, now);
         }
 
-        let test_msg = "[IndodaxPulse - NOTIFIKASI WA AKTIF]\n\
-WhatsApp Anda berhasil terhubung dengan aman (tanpa disimpan di database server).\n\
-Anda HANYA akan menerima pengingat saat ada koin Indodax lulus ketat 6/6 Gerbang Anti-Minus.\n\
-*Tidak pernah meminta OTP, PIN, atau data Indodax Anda.*";
+        let test_msg = "IndodaxPulse — TELEGRAM BOT AKTIF (< 1 Detik)\n\
+            ====================================\n\
+            Telegram Anda berhasil terhubung secara instan & privat.\n\
+            - Tanpa nomor HP & tanpa database server (Zero-Storage)\n\
+            - Hanya mengirim saat ada koin Indodax lulus ketat 6/6 Gerbang Anti-Minus\n\
+            - Tidak pernah meminta OTP, PIN, atau akses akun Indodax Anda.";
 
-        send_callmebot_whatsapp(&phone, &apikey, test_msg).await?;
+        send_telegram_message(&bot_token, &chat_id, test_msg).await?;
         return Ok(AlertCheckResult {
             sent: true,
             sent_count: 1,
             alerted_pairs: vec!["TEST".to_string()],
             skipped_cooldown: 0,
             market_regime: "Test Mode".to_string(),
-            message: "Pesan uji berhasil dikirim ke WhatsApp Anda!".to_string(),
+            message: "Pesan uji instan berhasil dikirim ke Telegram Anda!".to_string(),
             checked_at: now,
         });
     }
@@ -250,7 +330,7 @@ Anda HANYA akan menerima pengingat saat ada koin Indodax lulus ketat 6/6 Gerbang
         .lock()
     {
         for coin in &forecast.actionable_buys {
-            let cooldown_key = hash_key(&format!("{}:{}", phone_hash, coin.pair));
+            let cooldown_key = hash_key(&format!("{}:{}", chat_hash, coin.pair));
             if let Some(&last_sent) = guard.get(&cooldown_key) {
                 if now - last_sent < ALERT_COOLDOWN_SECS {
                     skipped_cooldown += 1;
@@ -276,7 +356,7 @@ Anda HANYA akan menerima pengingat saat ada koin Indodax lulus ketat 6/6 Gerbang
     fresh_buys.truncate(2);
     let mut lines: Vec<String> = Vec::new();
     lines.push(format!(
-        "[IndodaxPulse - SARAN BUY 6/6]\nPasar: {} ({}% Hijau)",
+        "IndodaxPulse — SARAN BUY 6/6 GERBANG\nPasar: {} ({}% Hijau)",
         regime, forecast.market_health.indodax_green_pct
     ));
 
@@ -284,7 +364,7 @@ Anda HANYA akan menerima pengingat saat ada koin Indodax lulus ketat 6/6 Gerbang
     for coin in &fresh_buys {
         alerted_pairs.push(coin.symbol.clone());
         lines.push(format!(
-            "\nKoin: {} (Skor {}/100)\nHorizon: {}\nLive: {}\nAntre Limit: {}\nTP 1: {} (+{:.1}%)\nTP 2: {} (+{:.1}%)\nSL Wajib: {} (-{:.1}%)\nBacktest 10H: {}/{} ({}%)",
+            "\nKoin: {} (Skor {}/100)\nHorizon: {}\nHarga Live: {}\nAntre Limit: {}\nTP 1: {} (+{:.1}%)\nTP 2: {} (+{:.1}%)\nSL Wajib: {} (-{:.1}%)\nBacktest 10H: {}/{} ({}%)",
             coin.symbol,
             coin.confidence_score,
             coin.eta_label,
@@ -301,10 +381,10 @@ Anda HANYA akan menerima pengingat saat ada koin Indodax lulus ketat 6/6 Gerbang
             coin.backtest_win_rate
         ));
     }
-    lines.push("\n*Wajib Limit Order, maks 50% modal/posisi & disiplin SL!*".to_string());
+    lines.push("\nWajib Limit Order, maks 50% modal/posisi & disiplin pasang SL!".to_string());
 
     let message_body = lines.join("\n");
-    send_callmebot_whatsapp(&phone, &apikey, &message_body).await?;
+    send_telegram_message(&bot_token, &chat_id, &message_body).await?;
 
     if let Ok(mut guard) = ALERT_COOLDOWN
         .get_or_init(|| Mutex::new(HashMap::new()))
@@ -314,7 +394,7 @@ Anda HANYA akan menerima pengingat saat ada koin Indodax lulus ketat 6/6 Gerbang
             guard.clear();
         }
         for coin in &fresh_buys {
-            let cooldown_key = hash_key(&format!("{}:{}", phone_hash, coin.pair));
+            let cooldown_key = hash_key(&format!("{}:{}", chat_hash, coin.pair));
             guard.insert(cooldown_key, now);
         }
     }
@@ -325,17 +405,19 @@ Anda HANYA akan menerima pengingat saat ada koin Indodax lulus ketat 6/6 Gerbang
         alerted_pairs,
         skipped_cooldown,
         market_regime: regime,
-        message: "Notifikasi Buy 6/6 berhasil dikirim ke WhatsApp Anda.".to_string(),
+        message: "Notifikasi Buy 6/6 instan berhasil dikirim ke Telegram Anda!".to_string(),
         checked_at: now,
     })
 }
 
-/// Mode 24 Jam Pemilik Situs (membaca nomor & API key dari Vercel Server Environment Variables).
+/// Mode 24 Jam Pemilik Situs (membaca `TELEGRAM_BOT_TOKEN` & `TELEGRAM_CHAT_ID` dari Vercel Env Vars).
 pub async fn run_owner_env_alert_check(is_test: bool) -> Result<AlertCheckResult, ClientError> {
-    let raw_phone = std::env::var("CALLMEBOT_PHONE")
-        .map_err(|_| ClientError("Konfigurasi server CALLMEBOT_PHONE belum diatur".to_string()))?;
-    let raw_apikey = std::env::var("CALLMEBOT_APIKEY")
-        .map_err(|_| ClientError("Konfigurasi server CALLMEBOT_APIKEY belum diatur".to_string()))?;
+    let raw_token = std::env::var("TELEGRAM_BOT_TOKEN").map_err(|_| {
+        ClientError("Konfigurasi server TELEGRAM_BOT_TOKEN belum diatur di Vercel.".to_string())
+    })?;
+    let raw_chat_id = std::env::var("TELEGRAM_CHAT_ID").map_err(|_| {
+        ClientError("Konfigurasi server TELEGRAM_CHAT_ID belum diatur di Vercel.".to_string())
+    })?;
 
-    dispatch_whatsapp_alert(&raw_phone, &raw_apikey, is_test).await
+    dispatch_telegram_alert(&raw_chat_id, Some(&raw_token), is_test).await
 }

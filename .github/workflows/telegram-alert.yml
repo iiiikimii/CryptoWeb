@@ -1,0 +1,43 @@
+# Pemantau Otomatis 24 Jam Sinyal Buy 6/6 Gerbang -> Telegram Bot Instan (Gratis via GitHub Actions)
+# Wajib isi 2 Secrets di GitHub Repo -> Settings -> Secrets and variables -> Actions:
+#   1. VERCEL_APP_URL     (contoh: https://nama-web-anda.vercel.app)
+#   2. ALERT_CRON_SECRET  (password acak >= 16 karakter, harus sama persis dengan di Vercel Env)
+# Di Vercel Environment Variables, pasang: TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, ALERT_CRON_SECRET
+
+name: IndodaxPulse Telegram Buy Alert
+
+on:
+  schedule:
+    # Cek sinyal otomatis setiap 5 menit (24 jam nonstop)
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+    inputs:
+      test_mode:
+        description: 'Kirim pesan uji coba Telegram sekarang? (true/false)'
+        required: false
+        default: 'false'
+
+jobs:
+  check-and-alert:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Panggil Endpoint Rust /api/alert (Telegram Bot Instan)
+        env:
+          APP_URL: ${{ secrets.VERCEL_APP_URL }}
+          CRON_SECRET: ${{ secrets.ALERT_CRON_SECRET }}
+          TEST_MODE: ${{ github.event.inputs.test_mode }}
+        run: |
+          if [ -z "$APP_URL" ] || [ -z "$CRON_SECRET" ]; then
+            echo "Secret VERCEL_APP_URL atau ALERT_CRON_SECRET belum diatur di GitHub Secrets. Dilewati dengan aman."
+            exit 0
+          fi
+          BASE_URL="${APP_URL%/}"
+          QUERY=""
+          if [ "$TEST_MODE" = "true" ]; then
+            QUERY="?test=1"
+          fi
+          curl --fail-with-body --silent --show-error --max-time 25 \
+            -X POST \
+            -H "Authorization: Bearer ${CRON_SECRET}" \
+            "${BASE_URL}/api/alert${QUERY}"
+          echo ""

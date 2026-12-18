@@ -1,16 +1,16 @@
-//! Entrypoint Vercel Serverless Function untuk `POST /api/alert`.
-//! Mendukung 2 jalur aman:
-//! 1. **Jalur Cron 24 Jam Pemilik (Authorization: Bearer <ALERT_CRON_SECRET>)**:
-//!    Membaca nomor WA dari Vercel Environment Variables (verifikasi constant-time).
-//! 2. **Jalur Multi-Pengguna di Website (POST JSON `{ phone, apikey, mode }`)**:
+//! Entrypoint Vercel Serverless Function untuk `POST /api/alert` (Telegram Bot Instan < 1 Detik).
+//! Mendukung 2 jalur aman tanpa database:
+//! 1. **Jalur Cron 24 Jam Pemilik (`Authorization: Bearer <ALERT_CRON_SECRET>`)**:
+//!    Membaca `TELEGRAM_BOT_TOKEN` & `TELEGRAM_CHAT_ID` dari Vercel Env Vars (verifikasi constant-time).
+//! 2. **Jalur Multi-Pengguna di Website (`POST` JSON `{ chatId, botToken?, mode }`)**:
 //!    - Wajib Same-Origin (`Origin` cocok dengan `Host`, anti-CSRF & anti-abuse situs luar)
-//!    - Ukuran body dibatasi <= 512 byte (anti-DoS)
-//!    - Zero-Storage & Zero-Log (nomor tidak pernah disimpan di server/DB & tidak di-echo di respon)
-//!    - Teks pesan 100% dibangkitkan server dari data resmi Indodax (anti-phishing/anti-spam)
+//!    - Tanpa nomor HP, Zero-Storage, Zero-Log, & ukuran body dibatasi ketat (`<= 512` byte)
+//!    - Teks pesan 100% dibangkitkan server dari data resmi Indodax (anti-phishing / anti-spam)
 
 use http_body_util::BodyExt;
 use rust_engine::alert::{
-    constant_time_eq, dispatch_whatsapp_alert, run_owner_env_alert_check, UserAlertRequest,
+    constant_time_eq, dispatch_telegram_alert, get_server_bot_status, run_owner_env_alert_check,
+    TelegramAlertRequest,
 };
 use rust_engine::parse_query_params;
 use serde_json::json;
@@ -104,7 +104,7 @@ async fn handler(req: Request) -> Result<Response<ResponseBody>, Error> {
         }
     }
 
-    // JALUR 2: Multi-Pengguna Langsung di Website (Stateless Zero-Storage Relay)
+    // JALUR 2: Multi-Pengguna Telegram Bot Langsung di Website (Zero-Storage Relay)
     if !is_same_origin(&req) {
         return json_response(
             403,
@@ -143,7 +143,7 @@ async fn handler(req: Request) -> Result<Response<ResponseBody>, Error> {
         );
     }
 
-    let payload: UserAlertRequest = match serde_json::from_slice(&body_bytes) {
+    let payload: TelegramAlertRequest = match serde_json::from_slice(&body_bytes) {
         Ok(parsed) => parsed,
         Err(_) => {
             return json_response(
@@ -153,6 +153,11 @@ async fn handler(req: Request) -> Result<Response<ResponseBody>, Error> {
         }
     };
 
+    if payload.mode.eq_ignore_ascii_case("status") {
+        let status = get_server_bot_status();
+        return json_response(200, serde_json::to_string(&status)?);
+    }
+
     let is_test = payload.mode.eq_ignore_ascii_case("test");
     if !is_test && !payload.mode.eq_ignore_ascii_case("signal") {
         return json_response(
@@ -161,7 +166,13 @@ async fn handler(req: Request) -> Result<Response<ResponseBody>, Error> {
         );
     }
 
-    match dispatch_whatsapp_alert(&payload.phone, &payload.apikey, is_test).await {
+    let token_opt = if payload.bot_token.trim().is_empty() {
+        None
+    } else {
+        Some(payload.bot_token.as_str())
+    };
+
+    match dispatch_telegram_alert(&payload.chat_id, token_opt, is_test).await {
         Ok(res) => json_response(200, serde_json::to_string(&res)?),
         Err(e) => {
             let status = if e.0.contains("Tunggu ") { 429 } else { 400 };

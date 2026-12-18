@@ -13,8 +13,8 @@ import {
   AlertTriangle,
   BarChart3,
   Globe2,
-  MessageCircle,
   Newspaper,
+  Send,
   Target,
   Wifi,
 } from 'lucide-react';
@@ -36,14 +36,14 @@ import { FavoritesBar } from './components/screener/FavoritesBar';
 import { PaperTradingSimulator } from './components/tools/PaperTradingSimulator';
 import { RiskShieldPanel } from './components/tools/RiskShieldPanel';
 import { ScalpingCalculator } from './components/tools/ScalpingCalculator';
-import { WhatsAppAlertModal } from './components/tools/WhatsAppAlertModal';
+import { TelegramAlertModal } from './components/tools/TelegramAlertModal';
 import { useCoinNews } from './hooks/useCoinNews';
 import { useFavorites } from './hooks/useFavorites';
 import { useLockedPositions } from './hooks/useLockedPositions';
 import { useMarketData } from './hooks/useMarketData';
 import { useMarketForecast } from './hooks/useMarketForecast';
 import { useMarketNews } from './hooks/useMarketNews';
-import { useWhatsAppAlerts } from './hooks/useWhatsAppAlerts';
+import { useTelegramAlerts } from './hooks/useTelegramAlerts';
 import { SUPPORTED_COINS, type TimeframeOption } from './types/market';
 
 type MainView = 'studio' | 'picks' | 'news' | 'markets';
@@ -147,14 +147,17 @@ export const App: React.FC = () => {
   } = useMarketForecast();
 
   const {
-    config: waConfig,
-    isConfigured: isWaConfigured,
-    lastAlertStatus: lastWaStatus,
-    saveAndEnable: saveWaConfig,
-    toggleEnabled: toggleWaEnabled,
-    clearConfig: clearWaConfig,
-    sendTestAlert: sendTestWa,
-  } = useWhatsAppAlerts(forecast);
+    config: tgConfig,
+    serverBotStatus,
+    isConfigured: isTgConfigured,
+    lastAlertStatus: lastTgStatus,
+    refreshServerBotStatus,
+    saveAndEnable: saveTgConfig,
+    toggleEnabled: toggleTgEnabled,
+    toggleSoundEnabled: toggleTgSoundEnabled,
+    clearConfig: clearTgConfig,
+    sendTestAlert: sendTestTg,
+  } = useTelegramAlerts(forecast);
 
   const activeCoin = useMemo(() => {
     const fromScreener = screener.find((c) => c.pair === selectedPair);
@@ -412,32 +415,32 @@ export const App: React.FC = () => {
           <button
             type="button"
             onClick={() => setIsAlertModalOpen(true)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500/20 text-xs font-bold text-emerald-300 transition-colors"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-sky-500/35 bg-sky-500/10 hover:bg-sky-500/20 text-xs font-bold text-sky-300 transition-colors"
           >
-            <MessageCircle className="w-4 h-4" />
-            <span>Notifikasi WA &amp; HP</span>
-            {((isWaConfigured && waConfig.enabled) || browserAlertsEnabled) && (
-              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+            <Send className="w-4 h-4" />
+            <span>Bot Telegram &amp; Alarm</span>
+            {((isTgConfigured && tgConfig.enabled) || browserAlertsEnabled) && (
+              <span className="w-2 h-2 rounded-full bg-sky-400 animate-pulse" />
             )}
           </button>
         </div>
 
-        {/* Tombol Cepat Notifikasi WA & HP khusus Mobile */}
-        <div className="md:hidden flex items-center justify-between gap-2 rounded-xl border border-emerald-500/25 bg-emerald-500/[0.06] px-3 py-2">
-          <div className="flex items-center gap-2 text-xs text-emerald-200 font-semibold">
-            <MessageCircle className="w-4 h-4 text-emerald-400 shrink-0" />
+        {/* Tombol Cepat Bot Telegram Instan khusus Mobile */}
+        <div className="md:hidden flex items-center justify-between gap-2 rounded-xl border border-sky-500/25 bg-sky-500/[0.06] px-3 py-2">
+          <div className="flex items-center gap-2 text-xs text-sky-200 font-semibold">
+            <Send className="w-4 h-4 text-sky-400 shrink-0" />
             <span>
-              {isWaConfigured && waConfig.enabled
-                ? 'Notifikasi Buy WA Aktif'
-                : 'Aktifkan Pengingat Buy WA & HP'}
+              {isTgConfigured && tgConfig.enabled
+                ? 'Bot Telegram Buy Aktif (< 1 dtk)'
+                : 'Aktifkan Bot Telegram Instan (< 1 dtk)'}
             </span>
           </div>
           <button
             type="button"
             onClick={() => setIsAlertModalOpen(true)}
-            className="px-3 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-bold text-[11px] shrink-0"
+            className="px-3 py-1 rounded-lg bg-sky-400 hover:bg-sky-300 text-zinc-950 font-bold text-[11px] shrink-0"
           >
-            {isWaConfigured && waConfig.enabled ? 'Atur WA' : 'Pasang WA'}
+            {isTgConfigured && tgConfig.enabled ? 'Atur Bot' : 'Pasang Bot'}
           </button>
         </div>
 
@@ -680,18 +683,21 @@ export const App: React.FC = () => {
         onClose={() => setIsGuideOpen(false)}
       />
 
-      <WhatsAppAlertModal
+      <TelegramAlertModal
         isOpen={isAlertModalOpen}
         onClose={() => setIsAlertModalOpen(false)}
         browserAlertsEnabled={browserAlertsEnabled}
         onToggleBrowserAlerts={handleToggleBrowserAlerts}
-        waConfig={waConfig}
-        isWaConfigured={isWaConfigured}
-        lastWaStatus={lastWaStatus}
-        onSaveWaConfig={saveWaConfig}
-        onToggleWaEnabled={toggleWaEnabled}
-        onClearWaConfig={clearWaConfig}
-        onSendTestWa={sendTestWa}
+        tgConfig={tgConfig}
+        serverBotStatus={serverBotStatus}
+        isTgConfigured={isTgConfigured}
+        lastTgStatus={lastTgStatus}
+        onRefreshBotStatus={refreshServerBotStatus}
+        onSaveTgConfig={saveTgConfig}
+        onToggleTgEnabled={toggleTgEnabled}
+        onToggleSoundEnabled={toggleTgSoundEnabled}
+        onClearTgConfig={clearTgConfig}
+        onSendTestTg={sendTestTg}
       />
 
       <footer className="border-t border-white/[0.05] py-4 pb-24 md:pb-4 px-4">

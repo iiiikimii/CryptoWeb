@@ -9,7 +9,7 @@ import { useCallback, useEffect, useState } from 'react';
 import type { ForecastResponse } from '../types/market';
 
 const FORECAST_CACHE_KEY = 'indodax_forecast_cache_v2';
-const FORECAST_POLL_MS = 60_000;
+const FORECAST_POLL_MS = 30_000;
 
 function isValidForecastCache(data: unknown): data is ForecastResponse {
   if (!data || typeof data !== 'object') return false;
