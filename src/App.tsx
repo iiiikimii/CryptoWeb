@@ -652,7 +652,6 @@ export const App: React.FC = () => {
                   horizonLabel: coin.etaLabel,
                 })
               }
-              onOpenAlertModal={() => setIsAlertModalOpen(true)}
               onSelectCoinWithTf={handleSelectCoinWithTf}
               onToggleFavorite={toggleFavorite}
               isLoading={isLoadingForecast}

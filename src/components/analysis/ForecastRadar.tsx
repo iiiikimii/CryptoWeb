@@ -20,7 +20,6 @@ import {
   Clock,
   FlaskConical,
   Lock,
-  MessageCircle,
   Newspaper,
   RefreshCw,
   ShieldAlert,
@@ -54,7 +53,6 @@ interface ForecastRadarProps {
   isFavorite: (pair: string) => boolean;
   isPositionLocked?: (pair: string) => boolean;
   onLockPosition?: (coin: ForecastCoin) => void;
-  onOpenAlertModal?: () => void;
   onSelectCoinWithTf: (pair: string, tf: TimeframeOption) => void;
   onToggleFavorite: (pair: string) => void;
   isLoading: boolean;
@@ -80,7 +78,6 @@ export const ForecastRadar: React.FC<ForecastRadarProps> = ({
   isFavorite,
   isPositionLocked,
   onLockPosition,
-  onOpenAlertModal,
   onSelectCoinWithTf,
   onToggleFavorite,
   isLoading,
@@ -533,16 +530,6 @@ export const ForecastRadar: React.FC<ForecastRadarProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {onOpenAlertModal && (
-              <button
-                type="button"
-                onClick={onOpenAlertModal}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-emerald-500/35 bg-emerald-500/15 hover:bg-emerald-500/25 text-xs font-bold text-emerald-300 transition-colors"
-              >
-                <MessageCircle className="w-3.5 h-3.5" />
-                <span>Notifikasi WA &amp; HP</span>
-              </button>
-            )}
             <button
               type="button"
               onClick={onRefresh}
