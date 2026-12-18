@@ -5,7 +5,7 @@
  */
 
 import React from 'react';
-import { ArrowUpRight, Star } from 'lucide-react';
+import { ArrowUpRight, Lock, Star } from 'lucide-react';
 import type { DailyBuyPick } from '../../types/market';
 import {
   formatCompactIdr,
@@ -19,6 +19,8 @@ interface DailyBuyPicksProps {
   picks: DailyBuyPick[];
   selectedPair: string;
   isFavorite: (pair: string) => boolean;
+  isPositionLocked?: (pair: string) => boolean;
+  onLockPick?: (pick: DailyBuyPick) => void;
   onSelectPair: (pair: string) => void;
   onToggleFavorite: (pair: string) => void;
   isLoading: boolean;
@@ -28,6 +30,8 @@ export const DailyBuyPicks: React.FC<DailyBuyPicksProps> = ({
   picks,
   selectedPair,
   isFavorite,
+  isPositionLocked,
+  onLockPick,
   onSelectPair,
   onToggleFavorite,
   isLoading,
@@ -190,12 +194,31 @@ export const DailyBuyPicks: React.FC<DailyBuyPicksProps> = ({
                 </div>
 
                 {/* Footer Kartu */}
-                <div className="flex items-center justify-between gap-2 pt-1 border-t border-white/[0.05] text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/[0.05] text-xs">
                   <span className="text-zinc-500 truncate">{pick.reason}</span>
-                  <span className="inline-flex items-center gap-1 text-emerald-400 group-hover:text-emerald-300 font-semibold shrink-0">
-                    Buka Chart
-                    <ArrowUpRight className="w-3.5 h-3.5" />
-                  </span>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {onLockPick && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onLockPick(pick);
+                        }}
+                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg font-semibold text-[11px] border transition-colors ${
+                          isPositionLocked?.(pick.pair)
+                            ? 'bg-sky-500/20 border-sky-400/40 text-sky-200'
+                            : 'bg-white/[0.06] hover:bg-white/[0.12] border-white/[0.1] text-zinc-100'
+                        }`}
+                      >
+                        <Lock className="w-3 h-3 text-sky-400" />
+                        <span>{isPositionLocked?.(pick.pair) ? 'Terkunci' : 'Kunci TP/SL'}</span>
+                      </button>
+                    )}
+                    <span className="inline-flex items-center gap-1 text-emerald-400 group-hover:text-emerald-300 font-semibold">
+                      Chart
+                      <ArrowUpRight className="w-3.5 h-3.5" />
+                    </span>
+                  </div>
                 </div>
               </div>
             );

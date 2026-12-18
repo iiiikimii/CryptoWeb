@@ -1,0 +1,37 @@
+# Pemantau Otomatis Sinyal Buy 6/6 Gerbang -> WhatsApp (Gratis via GitHub Actions)
+# Hanya berjalan aktif setelah Anda menambahkan 2 GitHub Repository Secrets:
+#   1. VERCEL_APP_URL     (contoh: https://nama-web-anda.vercel.app)
+#   2. ALERT_CRON_SECRET  (token rahasia sama persis dengan yang dipasang di Vercel Env Vars)
+# Jika secrets belum diatur, workflow otomatis skip dengan aman tanpa error.
+
+name: IndodaxPulse WhatsApp Buy Alert
+
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+
+jobs:
+  check-buy-alert:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger Secure Vercel /api/alert Endpoint
+        env:
+          VERCEL_APP_URL: ${{ secrets.VERCEL_APP_URL }}
+          ALERT_CRON_SECRET: ${{ secrets.ALERT_CRON_SECRET }}
+        run: |
+          if [ -z "$VERCEL_APP_URL" ] || [ -z "$ALERT_CRON_SECRET" ]; then
+            echo "Secrets VERCEL_APP_URL atau ALERT_CRON_SECRET belum diatur — skip aman."
+            exit 0
+          fi
+          CLEAN_URL="${VERCEL_APP_URL%/}"
+          HTTP_CODE=$(curl -sS -o /tmp/alert_resp.json -w "%{http_code}" \
+            -X POST "${CLEAN_URL}/api/alert" \
+            -H "Authorization: Bearer ${ALERT_CRON_SECRET}" \
+            -H "Content-Type: application/json")
+          echo "HTTP Status: ${HTTP_CODE}"
+          cat /tmp/alert_resp.json
+          echo ""
+          if [ "$HTTP_CODE" -ge 400 ]; then
+            exit 1
+          fi

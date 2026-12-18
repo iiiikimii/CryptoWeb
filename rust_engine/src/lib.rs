@@ -3,6 +3,7 @@
 //! dan menyediakan fungsi orkestrasi tingkat tinggi agar file di folder `/api`
 //! hanya bertugas sebagai lapisan HTTP handler tipis (Clean Architecture).
 
+pub mod alert;
 pub mod forecast;
 pub mod indicators;
 pub mod indodax_client;
@@ -21,6 +22,12 @@ use crate::models::{
 use crate::news::compute_indodax_green_pct;
 use crate::orderbook::{analyze_orderbook, analyze_trade_activity};
 use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
+
+/// Cache penahan siklus Saran Buy Harian (15 menit / 900 detik) agar koin yang baru Anda beli
+/// tidak mendadak menghilang dari daftar hanya karena fluktuasi tipis 0,1%–0,3%.
+static ACTIVE_DAILY_PICKS_HOLD: OnceLock<Mutex<HashMap<String, (i64, DailyBuyPick)>>> =
+    OnceLock::new();
 
 /// Estimasi biaya round-trip Indodax (Beli + Jual + Pajak) sebesar 0,51%.
 const INDODAX_ROUND_TRIP_FEE_PCT: f64 = 0.51;
@@ -664,8 +671,78 @@ fn build_daily_buy_picks(
             .cmp(&a.score)
             .then_with(|| b.volume_24h_idr.total_cmp(&a.volume_24h_idr))
     });
-
     candidates.truncate(6);
+
+    // SIKLUS PENAHAN SINYAL (15 MENIT HYSTERESIS):
+    // Koin yang sudah masuk Saran Buy tidak langsung menghilang selama 15 menit (harga Entry/TP/SL terkunci stabil)
+    // KECUALI bila harga live benar-benar jebol Stop Loss atau berubah menjadi dump_trap (turun < -3,5%).
+    let now_ts = IndodaxClient::now_unix_secs();
+    const HOLD_WINDOW_SECS: i64 = 900; // 15 menit
+    if let Ok(mut guard) = ACTIVE_DAILY_PICKS_HOLD
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+    {
+        // 1. Bersihkan sinyal kadaluwarsa (> 15 menit)
+        guard.retain(|_, (ts, _)| now_ts - *ts < HOLD_WINDOW_SECS);
+
+        // 2. Perbarui / simpan kandidat baru yang lolos ketat (pertahankan Entry/TP/SL lama bila masih aktif!)
+        for fresh in &mut candidates {
+            if let Some((_, locked)) = guard.get_mut(&fresh.pair) {
+                if fresh.last_price > locked.stop_loss_price {
+                    // Pertahankan angka Entry, TP, & SL awal agar tidak berubah-ubah saat user baru entry
+                    fresh.entry_price = locked.entry_price;
+                    fresh.take_profit_price = locked.take_profit_price;
+                    fresh.take_profit_pct = locked.take_profit_pct;
+                    fresh.net_profit_pct = locked.net_profit_pct;
+                    fresh.stop_loss_price = locked.stop_loss_price;
+                    fresh.stop_loss_pct = locked.stop_loss_pct;
+                    fresh.risk_reward = locked.risk_reward;
+                    locked.last_price = fresh.last_price;
+                    locked.change_24h_percent = fresh.change_24h_percent;
+                    locked.sparkline = fresh.sparkline.clone();
+                } else {
+                    *locked = fresh.clone();
+                }
+            } else {
+                guard.insert(fresh.pair.clone(), (now_ts, fresh.clone()));
+            }
+        }
+
+        // 3. Pertahankan koin yang masih dalam siklus 15 menit & belum jebol SL agar tidak tiba-tiba menghilang
+        let mut retained_extras: Vec<DailyBuyPick> = Vec::new();
+        let mut to_remove: Vec<String> = Vec::new();
+        for (pair, (_, held)) in guard.iter_mut() {
+            if candidates.iter().any(|c| &c.pair == pair) {
+                continue;
+            }
+            if let Some(live_coin) = coins.iter().find(|c| &c.pair == pair) {
+                let broken_sl = live_coin.last_price <= held.stop_loss_price;
+                let is_dump = live_coin.volume_quality == "dump_trap"
+                    || live_coin.change_24h_percent <= -3.5;
+                if broken_sl || is_dump {
+                    to_remove.push(pair.clone());
+                } else {
+                    held.last_price = live_coin.last_price;
+                    held.change_24h_percent = live_coin.change_24h_percent;
+                    held.sparkline = live_coin.sparkline.clone();
+                    held.setup_label = "Sinyal Terkunci (Aktif 15m)".to_string();
+                    retained_extras.push(held.clone());
+                }
+            }
+        }
+        for pair in to_remove {
+            guard.remove(&pair);
+        }
+
+        candidates.extend(retained_extras);
+        candidates.sort_by(|a, b| {
+            b.score
+                .cmp(&a.score)
+                .then_with(|| b.volume_24h_idr.total_cmp(&a.volume_24h_idr))
+        });
+        candidates.truncate(6);
+    }
+
     candidates
 }
 

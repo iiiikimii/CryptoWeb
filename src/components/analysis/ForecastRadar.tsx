@@ -19,6 +19,8 @@ import {
   CheckCircle2,
   Clock,
   FlaskConical,
+  Lock,
+  MessageCircle,
   Newspaper,
   RefreshCw,
   ShieldAlert,
@@ -50,6 +52,9 @@ interface ForecastRadarProps {
   userCapitalIdr?: number;
   selectedPair: string;
   isFavorite: (pair: string) => boolean;
+  isPositionLocked?: (pair: string) => boolean;
+  onLockPosition?: (coin: ForecastCoin) => void;
+  onOpenAlertModal?: () => void;
   onSelectCoinWithTf: (pair: string, tf: TimeframeOption) => void;
   onToggleFavorite: (pair: string) => void;
   isLoading: boolean;
@@ -73,6 +78,9 @@ export const ForecastRadar: React.FC<ForecastRadarProps> = ({
   userCapitalIdr = DEFAULT_CAPITAL_IDR,
   selectedPair,
   isFavorite,
+  isPositionLocked,
+  onLockPosition,
+  onOpenAlertModal,
   onSelectCoinWithTf,
   onToggleFavorite,
   isLoading,
@@ -364,14 +372,35 @@ export const ForecastRadar: React.FC<ForecastRadarProps> = ({
           <span className="text-[11px] text-zinc-500">
             Porsi aman 50% ({formatIdrAmount(safePerPositionIdr)} dr {formatIdrAmount(safeCapital)}) · Sudah potong fee 0,51%
           </span>
-          <button
-            type="button"
-            onClick={() => onSelectCoinWithTf(coin.pair, coin.recommendedChartTf)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-bold text-xs transition-colors"
-          >
-            <span>Buka Chart {coin.recommendedChartTf}m Live</span>
-            <ArrowUpRight className="w-3.5 h-3.5" />
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {onLockPosition && (
+              <button
+                type="button"
+                onClick={() => onLockPosition(coin)}
+                className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl font-bold text-xs border transition-colors ${
+                  isPositionLocked?.(coin.pair)
+                    ? 'bg-sky-500/20 border-sky-400/50 text-sky-200'
+                    : 'bg-white/[0.06] hover:bg-white/[0.12] border-white/[0.1] text-white'
+                }`}
+                title="Kunci Entry, TP 1, TP 2 & SL agar tetap tampil di atas dan tidak menghilang setelah Anda membeli"
+              >
+                <Lock className="w-3.5 h-3.5 text-sky-400" />
+                <span>
+                  {isPositionLocked?.(coin.pair)
+                    ? 'Terkunci di Posisi Aktif'
+                    : 'Saya Sudah Beli (Kunci TP/SL)'}
+                </span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => onSelectCoinWithTf(coin.pair, coin.recommendedChartTf)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-bold text-xs transition-colors"
+            >
+              <span>Buka Chart {coin.recommendedChartTf}m Live</span>
+              <ArrowUpRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
         </div>
       </article>
     );
@@ -503,15 +532,27 @@ export const ForecastRadar: React.FC<ForecastRadarProps> = ({
             </p>
           </div>
 
-          <button
-            type="button"
-            onClick={onRefresh}
-            disabled={isLoading}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-white/[0.1] bg-white/[0.04] hover:bg-white/[0.09] text-xs font-semibold text-zinc-200 transition-colors disabled:opacity-50"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
-            <span>Pindai Ulang</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {onOpenAlertModal && (
+              <button
+                type="button"
+                onClick={onOpenAlertModal}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-emerald-500/35 bg-emerald-500/15 hover:bg-emerald-500/25 text-xs font-bold text-emerald-300 transition-colors"
+              >
+                <MessageCircle className="w-3.5 h-3.5" />
+                <span>Notifikasi WA &amp; HP</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onRefresh}
+              disabled={isLoading}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-white/[0.1] bg-white/[0.04] hover:bg-white/[0.09] text-xs font-semibold text-zinc-200 transition-colors disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
+              <span>Pindai Ulang</span>
+            </button>
+          </div>
         </div>
 
         {/* Barometer Pasar Indodax (BTC 1H & 4H + % Hijau) */}

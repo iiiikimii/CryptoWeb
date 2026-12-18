@@ -8,11 +8,12 @@
  * 4. `Semua Koin Indodax`: Seluruh 430+ pasar IDR dengan pencarian, filter, bintang favorit, & grafik mini di setiap koin
  */
 
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   BarChart3,
   Globe2,
+  MessageCircle,
   Newspaper,
   Target,
   Wifi,
@@ -20,6 +21,7 @@ import {
 import { DailyBuyPicks } from './components/analysis/DailyBuyPicks';
 import { DeepAnalysisPanel } from './components/analysis/DeepAnalysisPanel';
 import { ForecastRadar } from './components/analysis/ForecastRadar';
+import { LockedBuyPositionsBar } from './components/analysis/LockedBuyPositionsBar';
 import { OrderbookTranslator } from './components/analysis/OrderbookTranslator';
 import { SignalSummary } from './components/analysis/SignalSummary';
 import { TradeAdvisorCard } from './components/analysis/TradeAdvisorCard';
@@ -34,8 +36,10 @@ import { FavoritesBar } from './components/screener/FavoritesBar';
 import { PaperTradingSimulator } from './components/tools/PaperTradingSimulator';
 import { RiskShieldPanel } from './components/tools/RiskShieldPanel';
 import { ScalpingCalculator } from './components/tools/ScalpingCalculator';
+import { WhatsAppAlertModal } from './components/tools/WhatsAppAlertModal';
 import { useCoinNews } from './hooks/useCoinNews';
 import { useFavorites } from './hooks/useFavorites';
+import { useLockedPositions } from './hooks/useLockedPositions';
 import { useMarketData } from './hooks/useMarketData';
 import { useMarketForecast } from './hooks/useMarketForecast';
 import { useMarketNews } from './hooks/useMarketNews';
@@ -66,8 +70,43 @@ export const App: React.FC = () => {
   const [mainView, setMainView] = useState<MainView>('studio');
   const [execTab, setExecTab] = useState<ExecutionTab>('calculator');
   const [isGuideOpen, setIsGuideOpen] = useState<boolean>(false);
+  const [isAlertModalOpen, setIsAlertModalOpen] = useState<boolean>(false);
+  const [browserAlertsEnabled, setBrowserAlertsEnabled] = useState<boolean>(false);
   const [hasOpenPaperPosition, setHasOpenPaperPosition] = useState<boolean>(false);
   const [userCapitalIdr, setUserCapitalIdr] = useState<number>(loadUserCapital);
+  const notifiedPairsRef = useRef<Set<string>>(new Set());
+
+  const {
+    positions: lockedPositions,
+    lockPosition,
+    unlockPosition,
+    isPositionLocked,
+  } = useLockedPositions();
+
+  const handleToggleBrowserAlerts = async () => {
+    if (browserAlertsEnabled) {
+      setBrowserAlertsEnabled(false);
+      return;
+    }
+    if (typeof window !== 'undefined' && 'Notification' in window) {
+      try {
+        const perm =
+          Notification.permission === 'granted'
+            ? 'granted'
+            : await Notification.requestPermission();
+        if (perm === 'granted') {
+          setBrowserAlertsEnabled(true);
+          new Notification('IndodaxPulse Notifikasi Aktif', {
+            body: 'Anda akan langsung diberi tahu saat ada koin lulus 6/6 Gerbang Anti-Minus.',
+          });
+          return;
+        }
+      } catch {
+        // Fallback ke mode in-app
+      }
+    }
+    setBrowserAlertsEnabled(true);
+  };
 
   const handleChangeUserCapital = (next: number) => {
     setUserCapitalIdr(next);
@@ -174,6 +213,28 @@ export const App: React.FC = () => {
   }, [market?.advisor, coinNews, activeCoinNewsCall]);
 
   const newsCallsCount = news?.coinCalls?.length ?? 0;
+
+  // Kirim Notifikasi Browser HP saat ada koin baru lulus 6/6 Gerbang
+  useEffect(() => {
+    if (!browserAlertsEnabled || !forecast?.actionableBuys?.length) return;
+    for (const coin of forecast.actionableBuys) {
+      if (notifiedPairsRef.current.has(coin.pair)) continue;
+      notifiedPairsRef.current.add(coin.pair);
+      if (
+        typeof window !== 'undefined' &&
+        'Notification' in window &&
+        Notification.permission === 'granted'
+      ) {
+        try {
+          new Notification(`SARAN BUY 6/6: ${coin.symbol}`, {
+            body: `Limit Rp ${Math.round(coin.limitEntryPrice).toLocaleString('id-ID')} · TP1 +${coin.tp1Pct.toFixed(1)}% · SL -${coin.slPct.toFixed(1)}%`,
+          });
+        } catch {
+          // Abaikan jika OS memblokir notifikasi
+        }
+      }
+    }
+  }, [browserAlertsEnabled, forecast]);
 
   return (
     <div
@@ -336,7 +397,24 @@ export const App: React.FC = () => {
               )}
             </button>
           </div>
+
+          <button
+            type="button"
+            onClick={() => setIsAlertModalOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500/20 text-xs font-bold text-emerald-300 transition-colors"
+          >
+            <MessageCircle className="w-4 h-4" />
+            <span>Notifikasi WA &amp; HP</span>
+          </button>
         </div>
+
+        {/* Posisi Buy Terkunci Permanen (tampil di semua tab sampai user tutup sendiri) */}
+        <LockedBuyPositionsBar
+          positions={lockedPositions}
+          screener={screener}
+          onSelectPair={handleSelectCoin}
+          onUnlockPosition={unlockPosition}
+        />
 
         {/* 4. Konten Tab Aktif */}
         {mainView === 'studio' && (
@@ -495,6 +573,20 @@ export const App: React.FC = () => {
               userCapitalIdr={userCapitalIdr}
               selectedPair={selectedPair}
               isFavorite={isFavorite}
+              isPositionLocked={isPositionLocked}
+              onLockPosition={(coin) =>
+                lockPosition({
+                  pair: coin.pair,
+                  symbol: coin.symbol,
+                  baseAsset: coin.baseAsset,
+                  entryPrice: coin.limitEntryPrice,
+                  tp1Price: coin.tp1Price,
+                  tp2Price: coin.tp2Price,
+                  slPrice: coin.slPrice,
+                  horizonLabel: coin.etaLabel,
+                })
+              }
+              onOpenAlertModal={() => setIsAlertModalOpen(true)}
               onSelectCoinWithTf={handleSelectCoinWithTf}
               onToggleFavorite={toggleFavorite}
               isLoading={isLoadingForecast}
@@ -506,6 +598,19 @@ export const App: React.FC = () => {
               picks={dailyPicks}
               selectedPair={selectedPair}
               isFavorite={isFavorite}
+              isPositionLocked={isPositionLocked}
+              onLockPick={(pick) =>
+                lockPosition({
+                  pair: pick.pair,
+                  symbol: pick.symbol,
+                  baseAsset: pick.baseAsset,
+                  entryPrice: pick.entryPrice,
+                  tp1Price: pick.takeProfitPrice,
+                  tp2Price: pick.takeProfitPrice * 1.015,
+                  slPrice: pick.stopLossPrice,
+                  horizonLabel: 'Saran Buy Harian',
+                })
+              }
               onSelectPair={handleSelectCoin}
               onToggleFavorite={toggleFavorite}
               isLoading={isLoadingScreener}
@@ -540,6 +645,13 @@ export const App: React.FC = () => {
       <BeginnerGuideModal
         isOpen={isGuideOpen}
         onClose={() => setIsGuideOpen(false)}
+      />
+
+      <WhatsAppAlertModal
+        isOpen={isAlertModalOpen}
+        onClose={() => setIsAlertModalOpen(false)}
+        browserAlertsEnabled={browserAlertsEnabled}
+        onToggleBrowserAlerts={handleToggleBrowserAlerts}
       />
 
       <footer className="border-t border-white/[0.05] py-4 pb-24 md:pb-4 px-4">

@@ -19,6 +19,7 @@ use crate::models::{
 };
 use crate::news::compute_indodax_green_pct;
 use crate::orderbook::analyze_orderbook;
+use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
 const INDODAX_ROUND_TRIP_FEE_PCT: f64 = 0.51;
@@ -30,6 +31,9 @@ const EXCLUDED_STABLE_BASES: &[&str] = &[
 
 /// Cache memori 55 detik agar pemindaian 10 koin + orderbook + backtest instan & aman rate-limit.
 static FORECAST_CACHE: OnceLock<Mutex<Option<(i64, ForecastResponse)>>> = OnceLock::new();
+/// Penahan siklus sinyal Buy 6/6 selama 15 menit (900 detik) agar tidak langsung hilang sesaat setelah user entry.
+static ACTIVE_FORECAST_HOLD: OnceLock<Mutex<HashMap<String, (i64, ForecastCoin)>>> =
+    OnceLock::new();
 
 #[derive(Debug, Clone)]
 struct PreCandidate {
@@ -1287,6 +1291,65 @@ pub async fn build_forecast_response() -> Result<ForecastResponse, ClientError> 
             } else {
                 watchlist_wait.push(analyzed);
             }
+        }
+    }
+
+    // SIKLUS PENAHAN SINYAL BUY 15 MENIT (HYSTERESIS):
+    // Koin yang sudah lulus 6/6 Gerbang tidak langsung menghilang selama 15 menit selama harga
+    // masih di atas Stop Loss dan minimal 5/6 gerbang tetap sehat (angka Entry/TP/SL awal tetap dikunci).
+    let now_hold = IndodaxClient::now_unix_secs();
+    const FORECAST_HOLD_SECS: i64 = 900;
+    if let Ok(mut guard) = ACTIVE_FORECAST_HOLD
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+    {
+        guard.retain(|_, (ts, _)| now_hold - *ts < FORECAST_HOLD_SECS);
+
+        for fresh in &mut actionable_buys {
+            if let Some((_, locked)) = guard.get_mut(&fresh.pair) {
+                if fresh.last_price > locked.sl_price {
+                    fresh.limit_entry_price = locked.limit_entry_price;
+                    fresh.tp1_price = locked.tp1_price;
+                    fresh.tp1_pct = locked.tp1_pct;
+                    fresh.tp1_net_pct = locked.tp1_net_pct;
+                    fresh.tp2_price = locked.tp2_price;
+                    fresh.tp2_pct = locked.tp2_pct;
+                    fresh.tp2_net_pct = locked.tp2_net_pct;
+                    fresh.sl_price = locked.sl_price;
+                    fresh.sl_pct = locked.sl_pct;
+                    locked.last_price = fresh.last_price;
+                    locked.change_24h_percent = fresh.change_24h_percent;
+                } else {
+                    *locked = fresh.clone();
+                }
+            } else {
+                guard.insert(fresh.pair.clone(), (now_hold, fresh.clone()));
+            }
+        }
+
+        let mut promoted: Vec<ForecastCoin> = Vec::new();
+        let mut to_remove: Vec<String> = Vec::new();
+        for (pair, (_, held)) in guard.iter_mut() {
+            if actionable_buys.iter().any(|c| &c.pair == pair) {
+                continue;
+            }
+            if let Some(w) = watchlist_wait.iter().find(|c| &c.pair == pair) {
+                if w.last_price <= held.sl_price || w.gates_passed < 5 || w.change_24h_percent <= -3.0 {
+                    to_remove.push(pair.clone());
+                } else {
+                    held.last_price = w.last_price;
+                    held.change_24h_percent = w.change_24h_percent;
+                    held.verdict_label = "LAYAK BELI TERKUNCI (SIKLUS 15M)".to_string();
+                    promoted.push(held.clone());
+                }
+            }
+        }
+        for pair in to_remove {
+            guard.remove(&pair);
+        }
+        if !promoted.is_empty() {
+            watchlist_wait.retain(|w| !promoted.iter().any(|p| p.pair == w.pair));
+            actionable_buys.extend(promoted);
         }
     }
 
