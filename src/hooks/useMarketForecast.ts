@@ -9,7 +9,8 @@ import { useCallback, useEffect, useState } from 'react';
 import type { ForecastResponse } from '../types/market';
 
 const FORECAST_CACHE_KEY = 'indodax_forecast_cache_v2';
-const FORECAST_POLL_MS = 30_000;
+const FORECAST_POLL_ACTIVE_MS = 20_000;
+const FORECAST_POLL_BACKGROUND_MS = 45_000;
 
 function isValidForecastCache(data: unknown): data is ForecastResponse {
   if (!data || typeof data !== 'object') return false;
@@ -55,16 +56,14 @@ export function useMarketForecast() {
     const scheduleNext = () => {
       if (timerId !== undefined) window.clearTimeout(timerId);
       if (!cancelled) {
-        timerId = window.setTimeout(load, FORECAST_POLL_MS);
+        const delay = document.hidden
+          ? FORECAST_POLL_BACKGROUND_MS
+          : FORECAST_POLL_ACTIVE_MS;
+        timerId = window.setTimeout(load, delay);
       }
     };
 
     const load = async () => {
-      if (document.hidden) {
-        scheduleNext();
-        return;
-      }
-
       controller.abort();
       controller = new AbortController();
       const timeoutId = window.setTimeout(() => controller.abort(), 14_000);
