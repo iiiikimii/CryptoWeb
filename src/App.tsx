@@ -24,6 +24,7 @@ import { ForecastRadar } from './components/analysis/ForecastRadar';
 import { LockedBuyPositionsBar } from './components/analysis/LockedBuyPositionsBar';
 import { OrderbookTranslator } from './components/analysis/OrderbookTranslator';
 import { SignalSummary } from './components/analysis/SignalSummary';
+import { TopGainersRadar } from './components/analysis/TopGainersRadar';
 import { TradeAdvisorCard } from './components/analysis/TradeAdvisorCard';
 import { PriceChart } from './components/chart/PriceChart';
 import { RsiPanel } from './components/chart/RsiPanel';
@@ -44,6 +45,7 @@ import { useMarketData } from './hooks/useMarketData';
 import { useMarketForecast } from './hooks/useMarketForecast';
 import { useMarketNews } from './hooks/useMarketNews';
 import { useTelegramAlerts } from './hooks/useTelegramAlerts';
+import { useTopGainers } from './hooks/useTopGainers';
 import { SUPPORTED_COINS, type TimeframeOption } from './types/market';
 
 type MainView = 'studio' | 'picks' | 'news' | 'markets';
@@ -145,6 +147,13 @@ export const App: React.FC = () => {
     error: forecastError,
     refetchForecast,
   } = useMarketForecast(screener);
+
+  const {
+    gainers,
+    isLoading: isLoadingGainers,
+    error: gainersError,
+    refetchGainers,
+  } = useTopGainers();
 
   const {
     config: tgConfig,
@@ -657,6 +666,30 @@ export const App: React.FC = () => {
               isLoading={isLoadingForecast}
               error={forecastError}
               onRefresh={refetchForecast}
+            />
+
+            <TopGainersRadar
+              gainers={gainers}
+              selectedPair={selectedPair}
+              isFavorite={isFavorite}
+              isPositionLocked={isPositionLocked}
+              onLockGainer={(coin) =>
+                lockPosition({
+                  pair: coin.pair,
+                  symbol: coin.symbol,
+                  baseAsset: coin.baseAsset,
+                  entryPrice: coin.entryLimitPrice,
+                  tp1Price: coin.tp1Price,
+                  tp2Price: coin.tp2Price,
+                  slPrice: coin.slPrice,
+                  horizonLabel: coin.horizonLabel,
+                })
+              }
+              onSelectCoinWithTf={handleSelectCoinWithTf}
+              onToggleFavorite={toggleFavorite}
+              isLoading={isLoadingGainers}
+              error={gainersError}
+              onRefresh={refetchGainers}
             />
 
             <DailyBuyPicks

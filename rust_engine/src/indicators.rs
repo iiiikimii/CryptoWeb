@@ -940,7 +940,7 @@ pub fn build_trade_advisor(
     const INDODAX_TAKER_FEE_PCT: f64 = 0.51;
     let total_cost_pct = round2(live_spread_pct + INDODAX_TAKER_FEE_PCT);
 
-    // 1. Parameter realistis spesifik sesuai timeframe chart yang dipilih (1m / 3m / 5m)
+    // 1. Parameter realistis spesifik sesuai timeframe chart yang dipilih (1m / 3m / 5m / 15m)
     let (timeframe_label, horizon_text, tp1_min, tp1_max, sl_min, sl_max) = match timeframe {
         "1" => (
             "Chart 1 Menit · Scalp Cepat (5–20 mnt)".to_string(),
@@ -957,6 +957,14 @@ pub fn build_trade_advisor(
             2.6_f64,
             0.9_f64,
             1.55_f64,
+        ),
+        "15" => (
+            "Chart 15 Menit · Swing/Breakout (1–6 jam)".to_string(),
+            "1–6 jam",
+            2.1_f64,
+            5.8_f64,
+            1.45_f64,
+            2.75_f64,
         ),
         _ => (
             "Chart 5 Menit · Intraday Scalp (30–90 mnt)".to_string(),

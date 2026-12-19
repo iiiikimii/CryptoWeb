@@ -49,6 +49,7 @@ const TIMEFRAMES: { value: TimeframeOption; label: string }[] = [
   { value: '1', label: '1m' },
   { value: '3', label: '3m' },
   { value: '5', label: '5m' },
+  { value: '15', label: '15m' },
 ];
 
 export const PriceChart: React.FC<PriceChartProps> = ({

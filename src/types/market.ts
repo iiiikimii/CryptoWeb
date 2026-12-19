@@ -2,7 +2,7 @@
  * Interface TypeScript yang sinkron 1:1 dengan struct JSON di `rust_engine/src/models.rs`.
  */
 
-export type TimeframeOption = '1' | '3' | '5';
+export type TimeframeOption = '1' | '3' | '5' | '15';
 export type RsiZone = 'oversold' | 'overbought' | 'neutral';
 export type ActivityLevel = 'quiet' | 'normal' | 'busy';
 export type IndicatorBias = 'bullish' | 'bearish' | 'neutral';
@@ -388,6 +388,51 @@ export interface ForecastResponse {
   candidates: ForecastCoin[];
   scannedPairs: number;
   deepAnalyzedPairs: number;
+  updatedAt: number;
+}
+
+export interface TopGainerCandidate {
+  pair: string;
+  symbol: string;
+  baseAsset: string;
+  name: string;
+  actionStatus: 'buy_breakout' | 'watch_breakout';
+  badgeLabel: string;
+  horizonLabel: string;
+  gainerScore: number;
+  lastPrice: number;
+  change24hPercent: number;
+  volume24hIdr: number;
+  spreadPct: number;
+  buyFlowPct: number;
+  sellFlowPct: number;
+  recentBuyIdr: number;
+  recentSellIdr: number;
+  netInflowIdr: number;
+  whaleBuyCount: number;
+  largestBuyIdr: number;
+  tradesLast5m: number;
+  orderbookBidPct: number;
+  askOverhead5pctIdr: number;
+  thinAskRatio: number;
+  entryLimitPrice: number;
+  tp1Price: number;
+  tp1Pct: number;
+  tp2Price: number;
+  tp2Pct: number;
+  runnerPrice: number;
+  runnerPct: number;
+  slPrice: number;
+  slPct: number;
+  reasons: string[];
+  riskNote: string;
+}
+
+export interface TopGainersResponse {
+  scannedPairs: number;
+  orderflowAnalyzed: number;
+  buyBreakouts: TopGainerCandidate[];
+  earlyRadar: TopGainerCandidate[];
   updatedAt: number;
 }
 

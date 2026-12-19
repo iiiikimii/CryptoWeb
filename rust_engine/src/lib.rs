@@ -5,6 +5,7 @@
 
 pub mod alert;
 pub mod forecast;
+pub mod gainers;
 pub mod indicators;
 pub mod indodax_client;
 pub mod models;
@@ -81,12 +82,13 @@ pub fn sanitize_pair(raw: Option<&str>) -> String {
     }
 }
 
-/// Memvalidasi parameter timeframe scalping yang diizinkan (`1`, `3`, atau `5` menit).
+/// Memvalidasi parameter timeframe chart yang diizinkan (`1`, `3`, `5`, atau `15` menit).
 pub fn sanitize_timeframe(raw: Option<&str>) -> String {
     match raw.unwrap_or("1") {
         "1" => "1".to_string(),
         "3" => "3".to_string(),
         "5" => "5".to_string(),
+        "15" => "15".to_string(),
         _ => "1".to_string(),
     }
 }
