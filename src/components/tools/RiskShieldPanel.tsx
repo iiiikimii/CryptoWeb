@@ -16,6 +16,8 @@ import {
   PlusCircle,
   RotateCcw,
   ShieldCheck,
+  Target,
+  Trophy,
   Wallet,
 } from 'lucide-react';
 import { formatIdrAmount } from '../../utils/formatters';
@@ -32,11 +34,25 @@ interface DailyJournalState {
 }
 
 const JOURNAL_STORAGE_KEY = 'indodax_daily_risk_journal_v1';
+const DAILY_TARGET_KEY = 'indodax_daily_profit_target_v1';
+const DEFAULT_DAILY_TARGET_IDR = 20_000;
 const MAX_DAILY_TRADES = 3;
 const SAFE_ENTRY_RATIO = 0.5; // 50% per posisi (Rp 250.000 dari Rp 500.000)
 const DAILY_MAX_LOSS_PCT = 0.03; // Maks rugi harian 3% (Rp 15.000 dari Rp 500.000)
 const PER_TRADE_SL_PCT = 0.015; // SL 1,5% per transaksi
-const PER_TRADE_TP_NET_PCT = 0.015; // Target bersih +1,5% per transaksi
+
+function loadDailyTarget(): number {
+  try {
+    const raw = window.localStorage.getItem(DAILY_TARGET_KEY);
+    if (!raw) return DEFAULT_DAILY_TARGET_IDR;
+    const n = Number(raw);
+    return Number.isFinite(n) && n >= 5_000 && n <= 50_000_000
+      ? Math.round(n)
+      : DEFAULT_DAILY_TARGET_IDR;
+  } catch {
+    return DEFAULT_DAILY_TARGET_IDR;
+  }
+}
 
 function getTodayWibDate(): string {
   return new Intl.DateTimeFormat('en-CA', {
@@ -79,8 +95,10 @@ export const RiskShieldPanel: React.FC<RiskShieldPanelProps> = ({
   onChangeCapitalIdr,
 }) => {
   const [capitalText, setCapitalText] = useState<string>(() => String(capitalIdr));
+  const [dailyTargetIdr, setDailyTargetIdr] = useState<number>(loadDailyTarget);
+  const [targetText, setTargetText] = useState<string>(() => String(loadDailyTarget()));
   const [journal, setJournal] = useState<DailyJournalState>(loadTodayJournal);
-  const [pnlInput, setPnlInput] = useState<string>('5000');
+  const [pnlInput, setPnlInput] = useState<string>('10000');
 
   useEffect(() => {
     setCapitalText(String(capitalIdr));
@@ -97,13 +115,38 @@ export const RiskShieldPanel: React.FC<RiskShieldPanelProps> = ({
   const safeCapital = Number.isFinite(capitalIdr) && capitalIdr > 0 ? capitalIdr : 500_000;
   const safePerTradeIdr = Math.round(safeCapital * SAFE_ENTRY_RATIO);
   const maxLossPerTradeIdr = Math.round(safePerTradeIdr * PER_TRADE_SL_PCT);
-  const targetProfitPerTradeIdr = Math.round(safePerTradeIdr * PER_TRADE_TP_NET_PCT);
+  const targetProfitPerTradeIdr = Math.round(dailyTargetIdr / 2);
+  const requiredNetPctPerTrade =
+    safePerTradeIdr > 0 ? (targetProfitPerTradeIdr / safePerTradeIdr) * 100 : 2.0;
   const maxDailyLossIdr = Math.round(safeCapital * DAILY_MAX_LOSS_PCT);
   const feePerRoundTripIdr = Math.round(safePerTradeIdr * 0.0051);
 
+  const isTargetAchieved = journal.netPnlIdr >= dailyTargetIdr;
+  const targetProgressPct = Math.min(
+    100,
+    Math.max(0, Math.round((journal.netPnlIdr / Math.max(1, dailyTargetIdr)) * 100))
+  );
+  const remainingTargetIdr = Math.max(0, dailyTargetIdr - journal.netPnlIdr);
+
   const isLossLimitHit = journal.netPnlIdr <= -maxDailyLossIdr;
   const isTradeQuotaHit = journal.tradesCount >= MAX_DAILY_TRADES;
-  const shouldStopToday = isLossLimitHit || isTradeQuotaHit;
+  const shouldStopToday = isLossLimitHit || isTradeQuotaHit || isTargetAchieved;
+
+  const handleTargetBlur = () => {
+    const cleaned = Number(targetText.replace(/[^0-9]/g, ''));
+    if (Number.isFinite(cleaned) && cleaned >= 5_000) {
+      const clamped = Math.min(50_000_000, Math.round(cleaned));
+      setDailyTargetIdr(clamped);
+      setTargetText(String(clamped));
+      try {
+        window.localStorage.setItem(DAILY_TARGET_KEY, String(clamped));
+      } catch {
+        // Abaikan
+      }
+    } else {
+      setTargetText(String(dailyTargetIdr));
+    }
+  };
 
   const handleCapitalBlur = () => {
     const cleaned = Number(capitalText.replace(/[^0-9]/g, ''));
@@ -143,9 +186,11 @@ export const RiskShieldPanel: React.FC<RiskShieldPanelProps> = ({
   return (
     <section
       className={`rounded-2xl border p-4 sm:p-5 space-y-4 ${
-        shouldStopToday
-          ? 'border-rose-500/50 bg-gradient-to-br from-[#26121A] to-[#13141E]'
-          : 'border-sky-500/25 bg-gradient-to-br from-[#121925] to-[#11151E]'
+        isTargetAchieved
+          ? 'border-emerald-500/50 bg-gradient-to-br from-[#10261D] to-[#11171D]'
+          : shouldStopToday
+            ? 'border-rose-500/50 bg-gradient-to-br from-[#26121A] to-[#13141E]'
+            : 'border-sky-500/25 bg-gradient-to-br from-[#121925] to-[#11151E]'
       }`}
     >
       {/* Header + Input Modal */}
@@ -167,31 +212,103 @@ export const RiskShieldPanel: React.FC<RiskShieldPanelProps> = ({
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
-          <label
-            htmlFor="risk-shield-capital"
-            className="text-[11px] text-zinc-400 inline-flex items-center gap-1"
-          >
-            <Wallet className="w-3.5 h-3.5 text-emerald-400" />
-            <span>Modal Anda (Rp):</span>
-          </label>
-          <input
-            id="risk-shield-capital"
-            type="text"
-            inputMode="numeric"
-            value={capitalText}
-            onChange={(e) => setCapitalText(e.target.value)}
-            onBlur={handleCapitalBlur}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') handleCapitalBlur();
-            }}
-            className="w-32 rounded-xl border border-white/[0.12] bg-[#0B0F17] focus:border-emerald-500/50 px-3 py-1.5 text-right font-mono num-tabular text-[16px] sm:text-xs font-bold text-white focus:outline-none"
-          />
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex items-center gap-1.5">
+            <label
+              htmlFor="risk-shield-capital"
+              className="text-[11px] text-zinc-400 inline-flex items-center gap-1"
+            >
+              <Wallet className="w-3.5 h-3.5 text-emerald-400" />
+              <span>Modal (Rp):</span>
+            </label>
+            <input
+              id="risk-shield-capital"
+              type="text"
+              inputMode="numeric"
+              value={capitalText}
+              onChange={(e) => setCapitalText(e.target.value)}
+              onBlur={handleCapitalBlur}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') handleCapitalBlur();
+              }}
+              className="w-28 rounded-xl border border-white/[0.12] bg-[#0B0F17] focus:border-emerald-500/50 px-2.5 py-1.5 text-right font-mono num-tabular text-[16px] sm:text-xs font-bold text-white focus:outline-none"
+            />
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <label
+              htmlFor="risk-shield-target"
+              className="text-[11px] text-zinc-400 inline-flex items-center gap-1"
+            >
+              <Target className="w-3.5 h-3.5 text-amber-400" />
+              <span>Target/Hari (Rp):</span>
+            </label>
+            <input
+              id="risk-shield-target"
+              type="text"
+              inputMode="numeric"
+              value={targetText}
+              onChange={(e) => setTargetText(e.target.value)}
+              onBlur={handleTargetBlur}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') handleTargetBlur();
+              }}
+              className="w-24 rounded-xl border border-amber-500/30 bg-[#0B0F17] focus:border-amber-400/60 px-2.5 py-1.5 text-right font-mono num-tabular text-[16px] sm:text-xs font-bold text-amber-300 focus:outline-none"
+            />
+          </div>
         </div>
       </div>
 
-      {/* Alarm STOP TRADING jika batas harian tercapai */}
-      {shouldStopToday && (
+      {/* Progress Bar Target Profit Harian (Default Rp 20.000/Hari) */}
+      <div className="rounded-xl bg-[#0B0F17] border border-white/[0.07] p-3 space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-1.5 font-bold text-white">
+            <Trophy
+              className={`w-4 h-4 ${isTargetAchieved ? 'text-emerald-400' : 'text-amber-400'}`}
+            />
+            <span>
+              Progress Target Harian {formatIdrAmount(dailyTargetIdr)} ({targetProgressPct}%)
+            </span>
+          </div>
+          <span className="text-[11px] font-mono text-zinc-400">
+            {isTargetAchieved
+              ? 'TARGET TERCAPAI — KUNCI CUAN!'
+              : `Sisa ${formatIdrAmount(remainingTargetIdr)} lagi · Cukup 2x trade bersih +${requiredNetPctPerTrade.toFixed(1)}%`}
+          </span>
+        </div>
+        <div className="h-2.5 rounded-full bg-white/[0.06] overflow-hidden">
+          <div
+            className={`h-full rounded-full transition-all duration-500 ${
+              isTargetAchieved
+                ? 'bg-gradient-to-r from-emerald-500 to-teal-300'
+                : 'bg-gradient-to-r from-amber-500 to-emerald-400'
+            }`}
+            style={{ width: `${targetProgressPct}%` }}
+          />
+        </div>
+        <p className="text-[11px] text-zinc-400 leading-relaxed">
+          <strong>Strategi Anti-Rugi:</strong> Tidak setiap hari pasar kondusif — saat pasar merah,
+          tahan modal (0 rugi = menang!). Saat ada sinyal 6/6 atau Whale Buy valid, cukup kejar{' '}
+          <strong>2x profit bersih {formatIdrAmount(targetProfitPerTradeIdr)}</strong> lalu{' '}
+          <strong>berhenti</strong> agar profit tidak tergerus balik.
+        </p>
+      </div>
+
+      {/* Alarm TARGET TERCAPAI atau STOP RUGI */}
+      {isTargetAchieved ? (
+        <div className="rounded-xl border border-emerald-500/50 bg-emerald-500/15 px-3.5 py-3 flex items-start gap-2.5 text-xs text-emerald-100">
+          <Trophy className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
+          <div className="space-y-0.5">
+            <div className="font-extrabold text-emerald-300">
+              🏆 TARGET HARIAN {formatIdrAmount(dailyTargetIdr)} TERCAPAI — STOP TRADING HARI INI!
+            </div>
+            <p className="text-emerald-100/90 leading-relaxed">
+              Profit bersih Anda hari ini sudah <strong>{formatIdrAmount(journal.netPnlIdr, true)}</strong>.
+              Tutup aplikasi Indodax dan nikmati hasilnya — jangan serakah agar cuan tidak balik jadi rugi!
+            </p>
+          </div>
+        </div>
+      ) : shouldStopToday ? (
         <div className="rounded-xl border border-rose-500/50 bg-rose-500/15 px-3.5 py-3 flex items-start gap-2.5 text-xs text-rose-100">
           <AlertOctagon className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
           <div className="space-y-0.5">
@@ -205,7 +322,7 @@ export const RiskShieldPanel: React.FC<RiskShieldPanelProps> = ({
             </p>
           </div>
         </div>
-      )}
+      ) : null}
 
       {/* 4 Kartu Aturan Modal Otomatis */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs font-mono num-tabular">
@@ -223,13 +340,13 @@ export const RiskShieldPanel: React.FC<RiskShieldPanelProps> = ({
 
         <div className="rounded-xl bg-[#0B0F17] border border-emerald-500/20 px-3 py-2.5">
           <div className="text-[10px] font-sans text-emerald-400 font-semibold">
-            Target Realistis (+1,5% Net)
+            Target / Trade (2x = {formatIdrAmount(dailyTargetIdr)})
           </div>
           <div className="text-sm font-bold text-emerald-300 mt-0.5">
             +{formatIdrAmount(targetProfitPerTradeIdr)}
           </div>
           <div className="text-[10px] font-sans text-zinc-400 mt-0.5">
-            Per transaksi Rp {Math.round(safePerTradeIdr / 1000)} rb (bersih)
+            Butuh +{requiredNetPctPerTrade.toFixed(1)}% bersih per posisi
           </div>
         </div>
 

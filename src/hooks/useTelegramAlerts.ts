@@ -12,7 +12,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { ForecastResponse } from '../types/market';
+import type { ForecastResponse, TopGainersResponse } from '../types/market';
 
 export interface TelegramUserConfig {
   chatId: string;
@@ -31,6 +31,7 @@ const LOCAL_KEY = 'indodax_tg_alert_cfg_v1';
 const SESSION_KEY = 'indodax_tg_alert_sess_v1';
 const SESSION_SENT_KEY = 'indodax_tg_sess_sent_v1';
 const GATE6_COOLDOWN_MS = 30 * 60 * 1000; // 30 menit anti-spam
+const WHALE_COOLDOWN_MS = 45 * 60 * 1000; // 45 menit anti-spam Whale Buy/Sell
 
 const EMPTY_CONFIG: TelegramUserConfig = {
   chatId: '',
@@ -166,7 +167,10 @@ function saveSentSessions(keys: string[]): void {
   }
 }
 
-export function useTelegramAlerts(forecast: ForecastResponse | null) {
+export function useTelegramAlerts(
+  forecast: ForecastResponse | null,
+  gainers: TopGainersResponse | null = null
+) {
   const [config, setConfig] = useState<TelegramUserConfig>(loadConfig);
   const [serverBotStatus, setServerBotStatus] = useState<ServerTelegramStatus>({
     serverBotConfigured: false,
@@ -420,6 +424,30 @@ export function useTelegramAlerts(forecast: ForecastResponse | null) {
 
     triggerAutoSignalPush('Saran Buy Resmi 6/6');
   }, [forecast, triggerAutoSignalPush]);
+
+  // 1b. OTOMATIS kirim Bubble Order Paus BELI / JUAL BESAR begitu terdeteksi di Radar Order Flow
+  useEffect(() => {
+    const whaleBuys = (gainers?.buyBreakouts ?? []).filter((b) => b.buyFlowPct >= 62);
+    const whaleSells = (gainers?.whaleSellAlerts ?? []).filter((s) => s.sellFlowPct >= 66);
+    if (whaleBuys.length === 0 && whaleSells.length === 0) return;
+
+    const nowMs = Date.now();
+    let hasFresh = false;
+    for (const b of whaleBuys) {
+      const prev = sentMapRef.current.get(`wbuy:${b.pair}`) ?? 0;
+      if (nowMs - prev >= WHALE_COOLDOWN_MS) hasFresh = true;
+    }
+    for (const s of whaleSells) {
+      const prev = sentMapRef.current.get(`wsell:${s.pair}`) ?? 0;
+      if (nowMs - prev >= WHALE_COOLDOWN_MS) hasFresh = true;
+    }
+    if (!hasFresh) return;
+
+    for (const b of whaleBuys) sentMapRef.current.set(`wbuy:${b.pair}`, nowMs);
+    for (const s of whaleSells) sentMapRef.current.set(`wsell:${s.pair}`, nowMs);
+
+    triggerAutoSignalPush('Order Paus Beli/Jual');
+  }, [gainers, triggerAutoSignalPush]);
 
   // 2. OTOMATIS kirim saat Sesi Pasar Dunia baru OPEN (07:00, 14:00, 20:30) atau TUTUP (15:00, 22:00, 03:00 WIB)
   useEffect(() => {

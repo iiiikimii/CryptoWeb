@@ -296,6 +296,18 @@ pub struct OrderbookAnalysis {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct WhaleTradeItem {
+    pub time: i64,
+    /// `"buy"` atau `"sell"`
+    pub side: String,
+    pub price: f64,
+    pub amount: f64,
+    pub value_idr: f64,
+    pub is_whale: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct MarketActivity {
     pub trades_last_1m: usize,
     pub buy_trades_1m: usize,
@@ -307,6 +319,15 @@ pub struct MarketActivity {
     pub sell_volume_pct: f64,
     pub flow_label: String,
     pub flow_bias: String, // "bullish" | "bearish" | "neutral"
+    pub recent_buy_idr: f64,
+    pub recent_sell_idr: f64,
+    pub net_inflow_idr: f64,
+    pub whale_buy_count: usize,
+    pub whale_sell_count: usize,
+    pub largest_order_idr: f64,
+    pub largest_order_side: String, // "buy" | "sell" | "none"
+    pub order_direction_verdict: String,
+    pub recent_whale_trades: Vec<WhaleTradeItem>,
 }
 
 #[derive(Debug, Clone, Serialize)]

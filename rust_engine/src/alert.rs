@@ -11,6 +11,7 @@
 //! - **Keamanan Zero-Database:** Tanpa nomor HP, tanpa database, tanpa log plaintext, rate-limit hash FNV-1a, & HTML escape aman.
 
 use crate::forecast::build_forecast_response;
+use crate::gainers::{build_top_gainers_response, TopGainerCandidate, WhaleSellAlert};
 use crate::indodax_client::{ClientError, IndodaxClient};
 use crate::models::{parse_value_to_f64, ForecastCoin, IndodaxSummariesRaw};
 use crate::news::compute_indodax_green_pct;
@@ -32,6 +33,7 @@ static SESSION_CLOSE_COOLDOWN: OnceLock<Mutex<HashMap<u64, i64>>> = OnceLock::ne
 static TEST_RATE_LIMIT: OnceLock<Mutex<HashMap<u64, i64>>> = OnceLock::new();
 
 const GATE6_COOLDOWN_SECS: i64 = 1800; // 30 menit per koin Buy 6/6
+const WHALE_COOLDOWN_SECS: i64 = 2700; // 45 menit per koin Whale Order Buy/Sell
 const SESSION_COOLDOWN_SECS: i64 = 7200; // 2 jam (anti duplikat saat jendela buka sesi)
 const TEST_COOLDOWN_SECS: i64 = 15; // 15 detik
 const DASHBOARD_URL: &str = "https://crypto-web-swart.vercel.app";
@@ -743,15 +745,17 @@ pub async fn dispatch_telegram_alert(
     }
 
     // Mode 100% OTOMATIS (`RealtimeSignal`):
-    // PENTING: Notifikasi Pasar Open/Close TIDAK BOLEH gagal hanya karena scan 19-request forecast lambat/timeout!
-    // Batasi `build_forecast_response()` maks 7 detik (jauh di bawah batas 10 detik Vercel) agar anti-504.
+    // PENTING: Notifikasi Pasar Open/Close TIDAK BOLEH gagal hanya karena scan forecast/gainers lambat!
+    // Jalankan paralel dengan batas timeout aman agar anti-504 Vercel.
     let indodax_client = IndodaxClient::new()?;
-    let (forecast_timed, summaries_res) = tokio::join!(
+    let (forecast_timed, gainers_timed, summaries_res) = tokio::join!(
         tokio::time::timeout(Duration::from_secs(7), build_forecast_response()),
+        tokio::time::timeout(Duration::from_secs(5), build_top_gainers_response()),
         indodax_client.fetch_summaries()
     );
 
     let forecast_opt = forecast_timed.ok().and_then(|r| r.ok());
+    let gainers_opt = gainers_timed.ok().and_then(|r| r.ok());
     let summaries = summaries_res.unwrap_or_default();
     let green_pct = forecast_opt
         .as_ref()
@@ -832,7 +836,49 @@ pub async fn dispatch_telegram_alert(
         }
     }
 
-    if fresh_buys.is_empty() && newly_opened_sessions.is_empty() && newly_closed_sessions.is_empty()
+    // 3. Cek Transaksi Order Besar Paus BELI (Potensi Naik) & Paus JUAL (Waspada Turun!)
+    let mut fresh_whale_buys: Vec<TopGainerCandidate> = Vec::new();
+    let mut fresh_whale_sells: Vec<WhaleSellAlert> = Vec::new();
+    if let Some(ref g) = gainers_opt {
+        if let Ok(guard) = ALERT_COOLDOWN
+            .get_or_init(|| Mutex::new(HashMap::new()))
+            .lock()
+        {
+            for wb in &g.buy_breakouts {
+                if wb.buy_flow_pct < 62.0 {
+                    continue;
+                }
+                let key = hash_key(&format!("{}:wbuy:{}", chat_hash, wb.pair));
+                if let Some(&last_sent) = guard.get(&key) {
+                    if now - last_sent < WHALE_COOLDOWN_SECS {
+                        skipped_cooldown += 1;
+                        continue;
+                    }
+                }
+                fresh_whale_buys.push(wb.clone());
+            }
+
+            for ws in &g.whale_sell_alerts {
+                if ws.sell_flow_pct < 66.0 {
+                    continue;
+                }
+                let key = hash_key(&format!("{}:wsell:{}", chat_hash, ws.pair));
+                if let Some(&last_sent) = guard.get(&key) {
+                    if now - last_sent < WHALE_COOLDOWN_SECS {
+                        skipped_cooldown += 1;
+                        continue;
+                    }
+                }
+                fresh_whale_sells.push(ws.clone());
+            }
+        }
+    }
+
+    if fresh_buys.is_empty()
+        && newly_opened_sessions.is_empty()
+        && newly_closed_sessions.is_empty()
+        && fresh_whale_buys.is_empty()
+        && fresh_whale_sells.is_empty()
     {
         return Ok(AlertCheckResult {
             sent: false,
@@ -841,7 +887,7 @@ pub async fn dispatch_telegram_alert(
             open_sessions: open_session_names,
             skipped_cooldown,
             market_regime: regime,
-            message: "0 Saran Buy Resmi 6/6 baru & belum ada pergantian jam buka/tutup sesi pasar — standby."
+            message: "0 sinyal Buy 6/6, 0 order paus baru & belum ada jam buka/tutup sesi — standby."
                 .to_string(),
             checked_at: now,
         });
@@ -994,6 +1040,120 @@ pub async fn dispatch_telegram_alert(
             }
             for coin in &fresh_buys {
                 let k = hash_key(&format!("{}:g6:{}", chat_hash, coin.pair));
+                guard.insert(k, now);
+            }
+        }
+    }
+
+    // BUBBLE 3A: Khusus ORDER PAUS BELI BESAR (POTENSI NAIK / CALON TOP GAINER)
+    if !fresh_whale_buys.is_empty() {
+        fresh_whale_buys.truncate(2);
+        let mut wb_blocks: Vec<String> = Vec::new();
+        for wb in &fresh_whale_buys {
+            alerted_pairs.push(format!("WBUY:{}", wb.symbol));
+            wb_blocks.push(format!(
+                "🐋 <b>{}</b> — Skor Order <b>{}/100</b>\n\
+                ├ Harga Live   : <code>{}</code> ({:+.2}%)\n\
+                ├ 📈 Arus Order : <b>{:.1}% BELI Agresif</b> (Net Inflow +Rp {:.1} Jt)\n\
+                ├ 🐳 Order Paus : <b>{}x transaksi besar</b> (Terbesar Rp {:.1} Jt)\n\
+                ├ 🎯 Antre Limit: <code>{}</code>\n\
+                ├ 💰 TP 1 / TP 2: <code>{}</code> (+{:.1}%) / <code>{}</code> (+{:.1}%)\n\
+                └ 🛡️ SL Wajib  : <code>{}</code> (-{:.1}%)",
+                escape_html(&wb.symbol),
+                wb.gainer_score,
+                format_idr_pretty(wb.last_price),
+                wb.change_24h_percent,
+                wb.buy_flow_pct,
+                wb.net_inflow_idr / 1_000_000.0,
+                wb.whale_buy_count.max(1),
+                wb.largest_buy_idr / 1_000_000.0,
+                format_idr_pretty(wb.entry_limit_price),
+                format_idr_pretty(wb.tp1_price),
+                wb.tp1_pct,
+                format_idr_pretty(wb.tp2_price),
+                wb.tp2_pct,
+                format_idr_pretty(wb.sl_price),
+                wb.sl_pct
+            ));
+        }
+
+        let wbuy_bubble = format!(
+            "🐋 <b>ORDER PAUS BELI BESAR — POTENSI NAIK!</b>\n\
+            <i>⏰ {:02}:{:02} WIB · 100% Data Transaksi Live Indodax</i>\n\
+            ━━━━━━━━━━━━━━━━━━\n\n\
+            {}\n\n\
+            ━━━━━━━━━━━━━━━━━━\n\
+            ⚠️ <i>Gunakan maks 15%–25% modal, jual bertahap di TP 1 &amp; disiplin SL!</i>\n\
+            🔗 <a href=\"{}\">Cek Chart 15m di IndodaxPulse</a>",
+            wib_h,
+            wib_m,
+            wb_blocks.join("\n\n"),
+            DASHBOARD_URL
+        );
+        send_telegram_message_html(&bot_token, &chat_id, &wbuy_bubble).await?;
+        bubbles_sent += 1;
+
+        if let Ok(mut guard) = ALERT_COOLDOWN
+            .get_or_init(|| Mutex::new(HashMap::new()))
+            .lock()
+        {
+            if guard.len() > 512 {
+                guard.clear();
+            }
+            for wb in &fresh_whale_buys {
+                let k = hash_key(&format!("{}:wbuy:{}", chat_hash, wb.pair));
+                guard.insert(k, now);
+            }
+        }
+    }
+
+    // BUBBLE 3B: Khusus ORDER PAUS JUAL BESAR / DUMP (WASPADA POTENSI TURUN!)
+    if !fresh_whale_sells.is_empty() {
+        fresh_whale_sells.truncate(2);
+        let mut ws_blocks: Vec<String> = Vec::new();
+        for ws in &fresh_whale_sells {
+            alerted_pairs.push(format!("WSELL:{}", ws.symbol));
+            ws_blocks.push(format!(
+                "🚨 <b>{}</b> ({:+.2}% 24j)\n\
+                ├ Harga Live   : <code>{}</code>\n\
+                ├ 📉 Arus Order : <b>{:.1}% JUAL Agresif</b> (Outflow -Rp {:.1} Jt)\n\
+                ├ 🐳 Jual Paus  : <b>{}x order besar</b> (Terbesar Rp {:.1} Jt)\n\
+                └ 🛡️ Status    : <b>WASPADA TURUN — JANGAN FOMO / AMANKAN POSISI!</b>",
+                escape_html(&ws.symbol),
+                ws.change_24h_percent,
+                format_idr_pretty(ws.last_price),
+                ws.sell_flow_pct,
+                ws.net_outflow_idr / 1_000_000.0,
+                ws.whale_sell_count.max(1),
+                ws.largest_sell_idr / 1_000_000.0
+            ));
+        }
+
+        let wsell_bubble = format!(
+            "🚨 <b>ALARM ORDER PAUS JUAL BESAR — WASPADA TURUN!</b>\n\
+            <i>⏰ {:02}:{:02} WIB · Detektor Distribusi &amp; Jebakan Volume Indodax</i>\n\
+            ━━━━━━━━━━━━━━━━━━\n\n\
+            {}\n\n\
+            ━━━━━━━━━━━━━━━━━━\n\
+            🛡️ <i>Paus terdeteksi buang barang — hindari entry beli sampai arus beli balik dominan!</i>\n\
+            🔗 <a href=\"{}\">Pantau Orderbook Live di IndodaxPulse</a>",
+            wib_h,
+            wib_m,
+            ws_blocks.join("\n\n"),
+            DASHBOARD_URL
+        );
+        send_telegram_message_html(&bot_token, &chat_id, &wsell_bubble).await?;
+        bubbles_sent += 1;
+
+        if let Ok(mut guard) = ALERT_COOLDOWN
+            .get_or_init(|| Mutex::new(HashMap::new()))
+            .lock()
+        {
+            if guard.len() > 512 {
+                guard.clear();
+            }
+            for ws in &fresh_whale_sells {
+                let k = hash_key(&format!("{}:wsell:{}", chat_hash, ws.pair));
                 guard.insert(k, now);
             }
         }

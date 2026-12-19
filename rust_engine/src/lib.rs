@@ -816,17 +816,38 @@ pub async fn build_screener_response() -> Result<ScreenerResponse, ClientError> 
             0.0
         };
 
-        // Klasifikasi Kualitas Volume (Detektor Jebakan Volume Jual / Distribusi Paus)
-        let volume_quality = if volume_24h_idr >= 300_000_000.0
-            && (change_24h_percent <= -4.0 || drop_from_high_pct <= -18.0)
+        let change_7d_pct = compute_change_pct(ticker.last, price_7d);
+        let pos_in_24h_range = if ticker.high > ticker.low && ticker.low > 0.0 {
+            safe_clamp(
+                (ticker.last - ticker.low) / (ticker.high - ticker.low),
+                0.0,
+                1.0,
+            )
+        } else {
+            0.5
+        };
+        let is_stable = EXCLUDED_DAILY_PICK_BASES.contains(&base_raw);
+
+        // Klasifikasi Kualitas Volume Ketat & Valid (Anti Stablecoin, Anti Datar, Anti Jebakan Dump):
+        // - dump_trap   : Volume >= Rp 200 Jt namun harga turun <= -3% ATAU sudah jatuh <= -12% dari High 24j
+        // - pump_risk   : Sudah terbang >= +15% dalam 24j (rawan guyuran / FOMO pucuk)
+        // - healthy_buy : Bukan stablecoin, Volume >= Rp 500 Jt, hijau sehat (+0,3%..+15%),
+        //                 bertahan di separuh atas rentang 24j (>= 45%), drop dari High > -8%,
+        //                 spread tipis <= 0,45%, dan tren mingguan tidak pendarahan (>= -15%).
+        let volume_quality = if is_stable {
+            "neutral".to_string()
+        } else if volume_24h_idr >= 200_000_000.0
+            && (change_24h_percent <= -3.0 || drop_from_high_pct <= -12.0)
         {
             "dump_trap".to_string()
-        } else if change_24h_percent >= 18.0 {
+        } else if change_24h_percent >= 15.0 {
             "pump_risk".to_string()
         } else if volume_24h_idr >= 500_000_000.0
-            && (0.0..18.0).contains(&change_24h_percent)
-            && drop_from_high_pct > -12.0
+            && (0.3..15.0).contains(&change_24h_percent)
+            && drop_from_high_pct > -8.0
+            && pos_in_24h_range >= 0.45
             && spread_pct <= 0.45
+            && (price_7d <= 0.0 || change_7d_pct >= -15.0)
         {
             "healthy_buy".to_string()
         } else {

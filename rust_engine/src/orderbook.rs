@@ -6,7 +6,7 @@
 
 use crate::models::{
     parse_value_to_f64, IndodaxDepthRaw, IndodaxTradeRaw, MarketActivity, OrderbookAnalysis,
-    PriceWall,
+    PriceWall, WhaleTradeItem,
 };
 
 /// Menganalisis `top_n` antrean teratas (standar: 25 level) dari orderbook Indodax.
@@ -115,6 +115,10 @@ pub fn analyze_trade_activity(trades: &[IndodaxTradeRaw], now_ts: i64) -> Market
     let mut total_sell_idr = 0.0_f64;
     let mut total_buy_cnt = 0usize;
     let mut total_sell_cnt = 0usize;
+    let mut all_vals: Vec<f64> = Vec::with_capacity(trades.len());
+    let mut parsed_trades: Vec<(i64, bool, f64, f64, f64)> = Vec::with_capacity(trades.len());
+    let mut largest_order_idr = 0.0_f64;
+    let mut largest_order_side = "none".to_string();
 
     for trade in trades {
         let is_buy = trade.trade_type.eq_ignore_ascii_case("buy");
@@ -129,6 +133,16 @@ pub fn analyze_trade_activity(trades: &[IndodaxTradeRaw], now_ts: i64) -> Market
 
         let val_idr = trade.price * trade.amount;
         if val_idr.is_finite() && val_idr > 0.0 {
+            all_vals.push(val_idr);
+            parsed_trades.push((trade.date, is_buy, trade.price, trade.amount, val_idr));
+            if val_idr > largest_order_idr {
+                largest_order_idr = val_idr;
+                largest_order_side = if is_buy {
+                    "buy".to_string()
+                } else {
+                    "sell".to_string()
+                };
+            }
             if is_buy {
                 total_buy_idr += val_idr;
                 total_buy_cnt += 1;
@@ -139,6 +153,65 @@ pub fn analyze_trade_activity(trades: &[IndodaxTradeRaw], now_ts: i64) -> Market
         }
     }
 
+    let whale_threshold = if !all_vals.is_empty() {
+        all_vals.sort_by(|a, b| a.total_cmp(b));
+        let median = all_vals[all_vals.len() / 2].max(100_000.0);
+        (median * 4.0).clamp(2_500_000.0, 25_000_000.0)
+    } else {
+        5_000_000.0
+    };
+
+    let mut whale_buy_count = 0usize;
+    let mut whale_sell_count = 0usize;
+    let mut whale_list: Vec<WhaleTradeItem> = Vec::new();
+
+    for &(t_time, is_buy, price, amount, value_idr) in &parsed_trades {
+        let is_whale = value_idr >= whale_threshold;
+        if is_whale {
+            if is_buy {
+                whale_buy_count += 1;
+            } else {
+                whale_sell_count += 1;
+            }
+            whale_list.push(WhaleTradeItem {
+                time: t_time,
+                side: if is_buy {
+                    "buy".to_string()
+                } else {
+                    "sell".to_string()
+                },
+                price,
+                amount,
+                value_idr: value_idr.round(),
+                is_whale: true,
+            });
+        }
+    }
+
+    // Jika belum ada transaksi melewati ambang paus, tampilkan 5 transaksi terbesar terakhir agar tape selalu informatif
+    if whale_list.is_empty() && !parsed_trades.is_empty() {
+        let mut by_val = parsed_trades.clone();
+        by_val.sort_by(|a, b| b.4.total_cmp(&a.4));
+        for &(t_time, is_buy, price, amount, value_idr) in by_val.iter().take(5) {
+            whale_list.push(WhaleTradeItem {
+                time: t_time,
+                side: if is_buy {
+                    "buy".to_string()
+                } else {
+                    "sell".to_string()
+                },
+                price,
+                amount,
+                value_idr: value_idr.round(),
+                is_whale: false,
+            });
+        }
+    }
+
+    whale_list.sort_by(|a, b| b.time.cmp(&a.time).then_with(|| b.value_idr.total_cmp(&a.value_idr)));
+    whale_list.truncate(6);
+
+    let net_inflow_idr = (total_buy_idr - total_sell_idr).round();
     let total_vol_idr = total_buy_idr + total_sell_idr;
     let (buy_volume_pct, sell_volume_pct) = if total_vol_idr > 0.0 {
         let b = ((total_buy_idr / total_vol_idr) * 1000.0).round() / 10.0;
@@ -153,20 +226,32 @@ pub fn analyze_trade_activity(trades: &[IndodaxTradeRaw], now_ts: i64) -> Market
         (50.0, 50.0)
     };
 
-    let (flow_bias, flow_label) = if sell_volume_pct >= 62.0 {
+    let (flow_bias, flow_label, order_direction_verdict) = if sell_volume_pct >= 62.0
+        || (whale_sell_count >= whale_buy_count + 2 && net_inflow_idr < 0.0)
+    {
         (
             "bearish".to_string(),
             format!(
                 "BAHAYA DUMP: {:.0}% Volume JUAL ({} jual vs {} beli)",
                 sell_volume_pct, total_sell_cnt, total_buy_cnt
             ),
+            format!(
+                "🚨 Distribusi Paus Jual ({} order besar jual) → Waspada Potensi Turun, Tahan Entry!",
+                whale_sell_count.max(1)
+            ),
         )
-    } else if buy_volume_pct >= 60.0 {
+    } else if buy_volume_pct >= 60.0
+        || (whale_buy_count >= whale_sell_count + 2 && net_inflow_idr > 0.0)
+    {
         (
             "bullish".to_string(),
             format!(
                 "Akumulasi BELI Kuat: {:.0}% Volume Beli ({} beli vs {} jual)",
                 buy_volume_pct, total_buy_cnt, total_sell_cnt
+            ),
+            format!(
+                "🐋 Akumulasi Paus Beli ({} order besar beli) → Momentum Positif, Potensi Naik",
+                whale_buy_count.max(1)
             ),
         )
     } else {
@@ -176,6 +261,7 @@ pub fn analyze_trade_activity(trades: &[IndodaxTradeRaw], now_ts: i64) -> Market
                 "Arus Seimbang ({:.0}% Beli / {:.0}% Jual)",
                 buy_volume_pct, sell_volume_pct
             ),
+            "⚖️ Arus Order Seimbang — Tunggu Lonjakan Beli Konfirmasi".to_string(),
         )
     };
 
@@ -197,6 +283,15 @@ pub fn analyze_trade_activity(trades: &[IndodaxTradeRaw], now_ts: i64) -> Market
         sell_volume_pct,
         flow_label,
         flow_bias,
+        recent_buy_idr: total_buy_idr.round(),
+        recent_sell_idr: total_sell_idr.round(),
+        net_inflow_idr,
+        whale_buy_count,
+        whale_sell_count,
+        largest_order_idr: largest_order_idr.round(),
+        largest_order_side,
+        order_direction_verdict,
+        recent_whale_trades: whale_list,
     }
 }
 

@@ -166,7 +166,7 @@ export const App: React.FC = () => {
     toggleSoundEnabled: toggleTgSoundEnabled,
     clearConfig: clearTgConfig,
     sendTestAlert: sendTestTg,
-  } = useTelegramAlerts(forecast);
+  } = useTelegramAlerts(forecast, gainers);
 
   const activeCoin = useMemo(() => {
     const fromScreener = screener.find((c) => c.pair === selectedPair);

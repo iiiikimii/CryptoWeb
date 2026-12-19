@@ -10,6 +10,7 @@ import {
   formatCoinVolume,
   formatCompactIdr,
   formatIdrPrice,
+  formatWibTime,
 } from '../../utils/formatters';
 import { InfoTooltip } from '../common/InfoTooltip';
 
@@ -184,8 +185,77 @@ export const OrderbookTranslator: React.FC<OrderbookTranslatorProps> = ({
                   {activity.flowLabel}
                 </div>
               )}
+              {activity.orderDirectionVerdict && (
+                <div
+                  className={`rounded-lg px-2.5 py-1.5 text-[11px] font-bold border ${
+                    activity.flowBias === 'bearish'
+                      ? 'bg-rose-500/12 border-rose-500/35 text-rose-200'
+                      : activity.flowBias === 'bullish'
+                        ? 'bg-emerald-500/12 border-emerald-500/35 text-emerald-200'
+                        : 'bg-white/[0.03] border-white/[0.08] text-zinc-300'
+                  }`}
+                >
+                  {activity.orderDirectionVerdict}
+                </div>
+              )}
             </div>
           )}
+
+        {/* Live Whale Order Tape (Transaksi Order Besar Nyata Indodax) */}
+        {activity?.recentWhaleTrades && activity.recentWhaleTrades.length > 0 && (
+          <div className="pt-2.5 border-t border-white/[0.06] space-y-2">
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="font-bold text-zinc-200">
+                Transaksi Order Terbesar Live
+              </span>
+              {typeof activity.netInflowIdr === 'number' && (
+                <span
+                  className={`font-mono font-bold ${
+                    activity.netInflowIdr >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                  }`}
+                >
+                  Net {activity.netInflowIdr >= 0 ? '+' : '-'}
+                  {formatCompactIdr(Math.abs(activity.netInflowIdr))}
+                </span>
+              )}
+            </div>
+
+            <div className="space-y-1 max-h-40 overflow-y-auto pr-0.5">
+              {activity.recentWhaleTrades.map((tr, idx) => {
+                const isBuy = tr.side === 'buy';
+                return (
+                  <div
+                    key={`${tr.time}-${idx}`}
+                    className="flex items-center justify-between gap-2 rounded-md bg-[#111622] px-2 py-1 text-[11px] font-mono num-tabular"
+                  >
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span
+                        className={`px-1.5 py-0.5 rounded text-[10px] font-extrabold ${
+                          isBuy
+                            ? 'bg-emerald-500/20 text-emerald-300'
+                            : 'bg-rose-500/20 text-rose-300'
+                        }`}
+                      >
+                        {tr.isWhale ? (isBuy ? 'PAUS BELI' : 'PAUS JUAL') : isBuy ? 'BELI' : 'JUAL'}
+                      </span>
+                      <span className="text-zinc-200 truncate">
+                        {formatIdrPrice(tr.price)}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className={isBuy ? 'text-emerald-300 font-bold' : 'text-rose-300 font-bold'}>
+                        {formatCompactIdr(tr.valueIdr)}
+                      </span>
+                      <span className="text-[10px] text-zinc-500">
+                        {formatWibTime(tr.time)}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </div>
     </section>
   );

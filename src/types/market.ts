@@ -128,6 +128,15 @@ export interface OrderbookAnalysis {
   depthLevelsUsed: number;
 }
 
+export interface WhaleTradeItem {
+  time: number;
+  side: 'buy' | 'sell';
+  price: number;
+  amount: number;
+  valueIdr: number;
+  isWhale: boolean;
+}
+
 export interface MarketActivity {
   tradesLast1m: number;
   buyTrades1m: number;
@@ -138,6 +147,15 @@ export interface MarketActivity {
   sellVolumePct?: number;
   flowLabel?: string;
   flowBias?: IndicatorBias;
+  recentBuyIdr?: number;
+  recentSellIdr?: number;
+  netInflowIdr?: number;
+  whaleBuyCount?: number;
+  whaleSellCount?: number;
+  largestOrderIdr?: number;
+  largestOrderSide?: 'buy' | 'sell' | 'none';
+  orderDirectionVerdict?: string;
+  recentWhaleTrades?: WhaleTradeItem[];
 }
 
 export interface TradePlan {
@@ -428,11 +446,28 @@ export interface TopGainerCandidate {
   riskNote: string;
 }
 
+export interface WhaleSellAlert {
+  pair: string;
+  symbol: string;
+  baseAsset: string;
+  name: string;
+  lastPrice: number;
+  change24hPercent: number;
+  volume24hIdr: number;
+  sellFlowPct: number;
+  netOutflowIdr: number;
+  whaleSellCount: number;
+  largestSellIdr: number;
+  orderbookBidPct: number;
+  warningReason: string;
+}
+
 export interface TopGainersResponse {
   scannedPairs: number;
   orderflowAnalyzed: number;
   buyBreakouts: TopGainerCandidate[];
   earlyRadar: TopGainerCandidate[];
+  whaleSellAlerts?: WhaleSellAlert[];
   updatedAt: number;
 }
 

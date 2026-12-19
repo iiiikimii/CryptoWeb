@@ -67,11 +67,30 @@ pub struct TopGainerCandidate {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct WhaleSellAlert {
+    pub pair: String,
+    pub symbol: String,
+    pub base_asset: String,
+    pub name: String,
+    pub last_price: f64,
+    pub change_24h_percent: f64,
+    pub volume_24h_idr: f64,
+    pub sell_flow_pct: f64,
+    pub net_outflow_idr: f64,
+    pub whale_sell_count: usize,
+    pub largest_sell_idr: f64,
+    pub orderbook_bid_pct: f64,
+    pub warning_reason: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct TopGainersResponse {
     pub scanned_pairs: usize,
     pub orderflow_analyzed: usize,
     pub buy_breakouts: Vec<TopGainerCandidate>,
     pub early_radar: Vec<TopGainerCandidate>,
+    pub whale_sell_alerts: Vec<WhaleSellAlert>,
     pub updated_at: i64,
 }
 
@@ -398,6 +417,80 @@ fn evaluate_orderflow_gainer(
     })
 }
 
+fn evaluate_whale_sell_alert(
+    seed: &PreGainerSeed,
+    trades: &[IndodaxTradeRaw],
+    depth: &IndodaxDepthRaw,
+) -> Option<WhaleSellAlert> {
+    let mut recent_buy_idr = 0.0_f64;
+    let mut recent_sell_idr = 0.0_f64;
+    let mut sell_vals: Vec<f64> = Vec::with_capacity(trades.len());
+    let mut all_vals: Vec<f64> = Vec::with_capacity(trades.len());
+    let mut largest_sell_idr = 0.0_f64;
+
+    for t in trades {
+        let val = t.price * t.amount;
+        if !val.is_finite() || val <= 0.0 {
+            continue;
+        }
+        all_vals.push(val);
+        if t.trade_type.eq_ignore_ascii_case("buy") {
+            recent_buy_idr += val;
+        } else {
+            recent_sell_idr += val;
+            sell_vals.push(val);
+            if val > largest_sell_idr {
+                largest_sell_idr = val;
+            }
+        }
+    }
+
+    let total_flow = recent_buy_idr + recent_sell_idr;
+    if total_flow < 8_000_000.0 || all_vals.is_empty() {
+        return None;
+    }
+
+    let sell_flow_pct = round2((recent_sell_idr / total_flow) * 100.0);
+    let net_outflow_idr = recent_sell_idr - recent_buy_idr;
+    if sell_flow_pct < 64.0 || net_outflow_idr < 5_000_000.0 {
+        return None;
+    }
+
+    all_vals.sort_by(|a, b| a.total_cmp(b));
+    let median = all_vals[all_vals.len() / 2].max(100_000.0);
+    let whale_threshold = (median * 4.0).clamp(2_500_000.0, 25_000_000.0);
+    let whale_sell_count = sell_vals.iter().filter(|&&v| v >= whale_threshold).count();
+    if whale_sell_count == 0 && net_outflow_idr < 20_000_000.0 {
+        return None;
+    }
+
+    let ob = analyze_orderbook(depth, 25);
+    let warning_reason = format!(
+        "Arus order live {:.1}% JUAL agresif (Net Outflow -{}) dengan {} order jual besar (terbesar {}) · Bid hanya {:.0}% — Waspada potensi turun/dump!",
+        sell_flow_pct,
+        format_compact_idr_id(net_outflow_idr),
+        whale_sell_count.max(1),
+        format_compact_idr_id(largest_sell_idr),
+        ob.buyer_pressure_pct
+    );
+
+    Some(WhaleSellAlert {
+        pair: seed.pair.clone(),
+        symbol: seed.symbol.clone(),
+        base_asset: seed.base_asset.clone(),
+        name: seed.name.clone(),
+        last_price: seed.last_price,
+        change_24h_percent: seed.change_24h_percent,
+        volume_24h_idr: seed.volume_24h_idr,
+        sell_flow_pct,
+        net_outflow_idr: round2(net_outflow_idr),
+        whale_sell_count,
+        largest_sell_idr: round2(largest_sell_idr),
+        orderbook_bid_pct: round2(ob.buyer_pressure_pct),
+        warning_reason,
+    })
+}
+
 /// Orkestrator utama `GET /api/screener?mode=gainers`.
 pub async fn build_top_gainers_response() -> Result<TopGainersResponse, ClientError> {
     let now_ts = IndodaxClient::now_unix_secs();
@@ -414,6 +507,7 @@ pub async fn build_top_gainers_response() -> Result<TopGainersResponse, ClientEr
 
     let mut scanned_pairs = 0usize;
     let mut seeds: Vec<PreGainerSeed> = Vec::new();
+    let mut dump_watch_seeds: Vec<PreGainerSeed> = Vec::new();
 
     for (ticker_key, ticker) in &summaries.tickers {
         let Some(base) = ticker_key.strip_suffix("_idr") else {
@@ -451,17 +545,40 @@ pub async fn build_top_gainers_response() -> Result<TopGainersResponse, ClientEr
         }
 
         let change_24h_percent = round2(((ticker.last - p24) / p24) * 100.0);
-        // Tolak koin merah jatuh & tolak koin yang sudah terbang ekstrem > +45% (rawan guyuran)
-        if !(-0.5..=45.0).contains(&change_24h_percent) {
-            continue;
-        }
-
         let high_24h = ticker.high.max(ticker.last);
         let low_24h = if ticker.low > 0.0 {
             ticker.low.min(ticker.last)
         } else {
             ticker.last
         };
+        let base_asset = base.to_ascii_uppercase();
+        let name = if ticker.name.trim().is_empty() {
+            base_asset.clone()
+        } else {
+            ticker.name.clone()
+        };
+
+        // Kumpulkan juga koin bervolume besar yang mulai tertekan untuk mendeteksi Whale SELL / Dump!
+        if ticker.vol_idr >= 500_000_000.0 && change_24h_percent <= -2.0 {
+            dump_watch_seeds.push(PreGainerSeed {
+                pair: pair.clone(),
+                symbol: format!("{}/IDR", base_asset),
+                base_asset: base_asset.clone(),
+                name: name.clone(),
+                last_price: ticker.last,
+                high_24h,
+                low_24h,
+                volume_24h_idr: ticker.vol_idr,
+                spread_pct,
+                change_24h_percent,
+                seed_score: ticker.vol_idr,
+            });
+        }
+
+        // Tolak koin merah jatuh & tolak koin yang sudah terbang ekstrem > +45% (rawan guyuran)
+        if !(-0.5..=45.0).contains(&change_24h_percent) {
+            continue;
+        }
 
         // Anti-jebakan volume: tolak koin yang sudah jatuh > 12% dari High 24j
         if high_24h > 0.0 && ticker.last < high_24h {
@@ -488,13 +605,6 @@ pub async fn build_top_gainers_response() -> Result<TopGainersResponse, ClientEr
         };
         let seed_score = mom_score + vol_score + pos_in_range * 18.0 - spread_pct * 12.0;
 
-        let base_asset = base.to_ascii_uppercase();
-        let name = if ticker.name.trim().is_empty() {
-            base_asset.clone()
-        } else {
-            ticker.name.clone()
-        };
-
         seeds.push(PreGainerSeed {
             pair,
             symbol: format!("{}/IDR", base_asset),
@@ -511,6 +621,13 @@ pub async fn build_top_gainers_response() -> Result<TopGainersResponse, ClientEr
     }
 
     seeds.sort_by(|a, b| b.seed_score.total_cmp(&a.seed_score));
+    seeds.truncate(6);
+    dump_watch_seeds.sort_by(|a, b| b.volume_24h_idr.total_cmp(&a.volume_24h_idr));
+    for d in dump_watch_seeds.into_iter().take(2) {
+        if !seeds.iter().any(|s| s.pair == d.pair) {
+            seeds.push(d);
+        }
+    }
     seeds.truncate(8);
 
     let mut it = seeds.into_iter();
@@ -534,8 +651,13 @@ pub async fn build_top_gainers_response() -> Result<TopGainersResponse, ClientEr
 
     let mut buy_breakouts: Vec<TopGainerCandidate> = Vec::new();
     let mut early_radar: Vec<TopGainerCandidate> = Vec::new();
+    let mut whale_sell_alerts: Vec<WhaleSellAlert> = Vec::new();
 
     for (seed, trades, depth) in fetched {
+        if let Some(sell_alert) = evaluate_whale_sell_alert(&seed, &trades, &depth) {
+            whale_sell_alerts.push(sell_alert);
+            continue;
+        }
         if let Some(cand) = evaluate_orderflow_gainer(seed, &trades, &depth, now_ts) {
             if cand.action_status == "buy_breakout" {
                 buy_breakouts.push(cand);
@@ -552,14 +674,17 @@ pub async fn build_top_gainers_response() -> Result<TopGainersResponse, ClientEr
     };
     buy_breakouts.sort_by(sort_fn);
     early_radar.sort_by(sort_fn);
+    whale_sell_alerts.sort_by(|a, b| b.net_outflow_idr.total_cmp(&a.net_outflow_idr));
     buy_breakouts.truncate(4);
     early_radar.truncate(4);
+    whale_sell_alerts.truncate(3);
 
     let response = TopGainersResponse {
         scanned_pairs,
         orderflow_analyzed,
         buy_breakouts,
         early_radar,
+        whale_sell_alerts,
         updated_at: IndodaxClient::now_unix_secs(),
     };
 
