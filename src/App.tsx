@@ -144,7 +144,7 @@ export const App: React.FC = () => {
     isLoading: isLoadingForecast,
     error: forecastError,
     refetchForecast,
-  } = useMarketForecast();
+  } = useMarketForecast(screener);
 
   const {
     config: tgConfig,

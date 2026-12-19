@@ -1305,11 +1305,12 @@ pub async fn build_forecast_response() -> Result<ForecastResponse, ClientError> 
         }
     }
 
-    // SIKLUS PENAHAN SINYAL BUY 15 MENIT (HYSTERESIS):
-    // Koin yang sudah lulus 6/6 Gerbang tidak langsung menghilang selama 15 menit selama harga
-    // masih di atas Stop Loss dan minimal 5/6 gerbang tetap sehat (angka Entry/TP/SL awal tetap dikunci).
+    // SIKLUS PENAHAN SINYAL BUY 45 MENIT (HYSTERESIS ANTI-HILANG):
+    // Koin yang sudah lulus 6/6 Gerbang dipertahankan 45 menit (harga Entry/TP/SL awal terkunci stabil)
+    // selama harga masih di atas Stop Loss dan minimal 4/6 gerbang tetap sehat, sehingga koin yang baru naik
+    // (RSI sedikit overbought setelah breakout) TIDAK mendadak hilang dari daftar Saran Buy!
     let now_hold = IndodaxClient::now_unix_secs();
-    const FORECAST_HOLD_SECS: i64 = 900;
+    const FORECAST_HOLD_SECS: i64 = 2700;
     if let Ok(mut guard) = ACTIVE_FORECAST_HOLD
         .get_or_init(|| Mutex::new(HashMap::new()))
         .lock()
@@ -1345,12 +1346,19 @@ pub async fn build_forecast_response() -> Result<ForecastResponse, ClientError> 
                 continue;
             }
             if let Some(w) = watchlist_wait.iter().find(|c| &c.pair == pair) {
-                if w.last_price <= held.sl_price || w.gates_passed < 5 || w.change_24h_percent <= -3.0 {
+                if w.last_price <= held.sl_price || w.gates_passed < 4 || w.change_24h_percent <= -3.5
+                {
                     to_remove.push(pair.clone());
                 } else {
                     held.last_price = w.last_price;
                     held.change_24h_percent = w.change_24h_percent;
-                    held.verdict_label = "LAYAK BELI TERKUNCI (SIKLUS 15M)".to_string();
+                    held.verdict_label = if w.last_price >= held.tp1_price {
+                        "TARGET TP 1 TERCAPAI (AMANKAN PROFIT)".to_string()
+                    } else if w.last_price >= held.limit_entry_price {
+                        "SINYAL AKTIF (HOLD MENUJU TP 1)".to_string()
+                    } else {
+                        "SIKLUS TERKUNCI 45M (DI ATAS SL)".to_string()
+                    };
                     promoted.push(held.clone());
                 }
             }

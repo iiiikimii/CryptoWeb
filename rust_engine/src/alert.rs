@@ -13,6 +13,7 @@
 use crate::forecast::build_forecast_response;
 use crate::indodax_client::{ClientError, IndodaxClient};
 use crate::models::{parse_value_to_f64, ForecastCoin, IndodaxSummariesRaw};
+use crate::news::compute_indodax_green_pct;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -320,14 +321,14 @@ fn is_session_open_wib(s: &GlobalSessionDef, minutes_of_day: u32) -> bool {
     }
 }
 
-/// Jendela 15 menit (0–14 menit setelah jam buka WIB) agar tahan keterlambatan cron GitHub Actions.
+/// Jendela 25 menit (0–25 menit setelah jam buka WIB) agar tetap masuk walau cron GitHub Actions antre.
 fn is_session_just_opened(s: &GlobalSessionDef, minutes_of_day: u32) -> bool {
-    minutes_of_day >= s.start_min_wib && minutes_of_day <= s.start_min_wib + 14
+    minutes_of_day >= s.start_min_wib && minutes_of_day <= s.start_min_wib + 25
 }
 
-/// Jendela 15 menit (0–14 menit setelah jam tutup WIB: 15:00 Asia, 22:00 Eropa/Overlap, 03:00 AS).
+/// Jendela 25 menit (0–25 menit setelah jam tutup WIB: 15:00 Asia, 22:00 Eropa/Overlap, 03:00 AS).
 fn is_session_just_closed(s: &GlobalSessionDef, minutes_of_day: u32) -> bool {
-    minutes_of_day >= s.close_min_wib && minutes_of_day <= s.close_min_wib + 14
+    minutes_of_day >= s.close_min_wib && minutes_of_day <= s.close_min_wib + 25
 }
 
 fn active_sessions_wib(minutes_of_day: u32) -> Vec<&'static GlobalSessionDef> {
@@ -742,14 +743,32 @@ pub async fn dispatch_telegram_alert(
     }
 
     // Mode 100% OTOMATIS (`RealtimeSignal`):
-    // 1 SUMBER KEBENARAN TUNGGAL = `forecast.actionable_buys` (6/6 Gerbang Anti-Minus) + Jam Buka Pasar Dunia!
+    // PENTING: Notifikasi Pasar Open/Close TIDAK BOLEH gagal hanya karena scan 19-request forecast lambat/timeout!
+    // Batasi `build_forecast_response()` maks 7 detik (jauh di bawah batas 10 detik Vercel) agar anti-504.
     let indodax_client = IndodaxClient::new()?;
-    let (forecast_res, summaries_res) =
-        tokio::join!(build_forecast_response(), indodax_client.fetch_summaries());
+    let (forecast_timed, summaries_res) = tokio::join!(
+        tokio::time::timeout(Duration::from_secs(7), build_forecast_response()),
+        indodax_client.fetch_summaries()
+    );
 
-    let forecast = forecast_res?;
+    let forecast_opt = forecast_timed.ok().and_then(|r| r.ok());
     let summaries = summaries_res.unwrap_or_default();
-    let regime = forecast.market_health.regime_label.clone();
+    let green_pct = forecast_opt
+        .as_ref()
+        .map(|f| f.market_health.indodax_green_pct)
+        .unwrap_or_else(|| compute_indodax_green_pct(&summaries));
+    let regime = forecast_opt
+        .as_ref()
+        .map(|f| f.market_health.regime_label.clone())
+        .unwrap_or_else(|| {
+            if green_pct >= 55 {
+                "Pasar Hijau Aktif".to_string()
+            } else if green_pct < 35 {
+                "Pasar Merah (Waspada)".to_string()
+            } else {
+                "Pasar Selektif / Konsolidasi".to_string()
+            }
+        });
     let boosters = compute_session_coin_boosters(&open_sessions, &summaries);
 
     // 1. Cek Sesi Pasar Dunia yang BARU SAJA OPEN (07:00, 14:00, 20:30 WIB — jendela 15 menit)
@@ -795,19 +814,21 @@ pub async fn dispatch_telegram_alert(
     // 2. Cek koin baru lulus ketat 6/6 Gerbang Anti-Minus (`forecast.actionable_buys`)
     let mut fresh_buys: Vec<ForecastCoin> = Vec::new();
     let mut skipped_cooldown = 0usize;
-    if let Ok(guard) = ALERT_COOLDOWN
-        .get_or_init(|| Mutex::new(HashMap::new()))
-        .lock()
-    {
-        for coin in &forecast.actionable_buys {
-            let cooldown_key = hash_key(&format!("{}:g6:{}", chat_hash, coin.pair));
-            if let Some(&last_sent) = guard.get(&cooldown_key) {
-                if now - last_sent < GATE6_COOLDOWN_SECS {
-                    skipped_cooldown += 1;
-                    continue;
+    if let Some(ref forecast) = forecast_opt {
+        if let Ok(guard) = ALERT_COOLDOWN
+            .get_or_init(|| Mutex::new(HashMap::new()))
+            .lock()
+        {
+            for coin in &forecast.actionable_buys {
+                let cooldown_key = hash_key(&format!("{}:g6:{}", chat_hash, coin.pair));
+                if let Some(&last_sent) = guard.get(&cooldown_key) {
+                    if now - last_sent < GATE6_COOLDOWN_SECS {
+                        skipped_cooldown += 1;
+                        continue;
+                    }
                 }
+                fresh_buys.push(coin.clone());
             }
-            fresh_buys.push(coin.clone());
         }
     }
 
@@ -848,7 +869,7 @@ pub async fn dispatch_telegram_alert(
             wib_h,
             wib_m,
             escape_html(&regime),
-            forecast.market_health.indodax_green_pct,
+            green_pct,
             format_open_sessions_html(&open_sessions, &boosters),
             DASHBOARD_URL
         );
@@ -921,7 +942,7 @@ pub async fn dispatch_telegram_alert(
             wib_h,
             wib_m,
             escape_html(&regime),
-            forecast.market_health.indodax_green_pct,
+            green_pct,
             closed_lines.join("\n"),
             remaining_open_lines,
             DASHBOARD_URL
@@ -958,7 +979,7 @@ pub async fn dispatch_telegram_alert(
             wib_h,
             wib_m,
             &open_session_names,
-            forecast.market_health.indodax_green_pct,
+            green_pct,
             &fresh_buys,
         );
         send_telegram_message_html(&bot_token, &chat_id, &buy_bubble).await?;

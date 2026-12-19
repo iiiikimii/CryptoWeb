@@ -73,7 +73,7 @@ function getNewlyChangedWibSessionKeys(): { dayKey: string; eventKeys: string[] 
     { key: 'close:ny', minute: 3 * 60 },
   ];
   const eventKeys = events
-    .filter((ev) => mins >= ev.minute && mins <= ev.minute + 14)
+    .filter((ev) => mins >= ev.minute && mins <= ev.minute + 25)
     .map((ev) => `${dayKey}:${ev.key}`);
   return { dayKey, eventKeys };
 }

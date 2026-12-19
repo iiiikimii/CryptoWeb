@@ -8,8 +8,11 @@ name: IndodaxPulse Telegram Buy Alert
 
 on:
   schedule:
-    # Cek sinyal otomatis setiap 5 menit (24 jam nonstop)
-    - cron: '*/5 * * * *'
+    # Geser keluar dari menit :00 UTC (jam paling macet GitHub Actions) agar pemicu selalu tepat waktu!
+    - cron: '2-59/5 * * * *'
+    # Pemicu khusus 1 menit setelah jam BUKA/TUTUP pasar dunia (07:01, 14:01, 15:01, 20:31, 22:01, 03:01 WIB)
+    - cron: '1 0,7,8,15,20 * * *'
+    - cron: '31 13 * * *'
   workflow_dispatch:
     inputs:
       test_mode:
@@ -43,7 +46,7 @@ jobs:
           elif [ "$SESSION_NOW" = "true" ]; then
             QUERY="?session=1"
           fi
-          curl --fail-with-body --silent --show-error --max-time 25 \
+          curl --fail-with-body --silent --show-error --retry 2 --retry-delay 3 --max-time 25 \
             -X POST \
             -H "Authorization: Bearer ${CRON_SECRET}" \
             "${BASE_URL}/api/alert${QUERY}"
