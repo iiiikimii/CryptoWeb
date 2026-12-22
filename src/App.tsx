@@ -69,7 +69,7 @@ function loadUserCapital(): number {
 
 export const App: React.FC = () => {
   const [selectedPair, setSelectedPair] = useState<string>('solidr');
-  const [timeframe, setTimeframe] = useState<TimeframeOption>('1');
+  const [timeframe, setTimeframe] = useState<TimeframeOption>('15');
   const [mainView, setMainView] = useState<MainView>('studio');
   const [execTab, setExecTab] = useState<ExecutionTab>('calculator');
   const [isGuideOpen, setIsGuideOpen] = useState<boolean>(false);

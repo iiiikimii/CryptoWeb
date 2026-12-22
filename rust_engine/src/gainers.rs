@@ -292,13 +292,14 @@ fn evaluate_orderflow_gainer(
 
     let gainer_score = safe_clamp(score, 40.0, 96.0).round() as u8;
 
-    let is_strong_breakout = buy_flow_pct >= 60.0
-        && net_inflow_idr >= 5_000_000.0
-        && orderbook_bid_pct >= 48.0
-        && seed.spread_pct <= 0.85
-        && (0.5..=32.0).contains(&seed.change_24h_percent)
-        && (whale_buy_count >= 1 || recent_buy_idr >= 25_000_000.0)
-        && gainer_score >= 68;
+    let is_strong_breakout = seed.volume_24h_idr >= 1_500_000_000.0
+        && buy_flow_pct >= 65.0
+        && net_inflow_idr >= 15_000_000.0
+        && orderbook_bid_pct >= 54.0
+        && seed.spread_pct <= 0.35
+        && (0.5..=14.0).contains(&seed.change_24h_percent)
+        && whale_buy_count >= 2
+        && gainer_score >= 74;
 
     let (action_status, badge_label) = if is_strong_breakout {
         (
@@ -521,7 +522,7 @@ pub async fn build_top_gainers_response() -> Result<TopGainersResponse, ClientEr
         if EXCLUDED_STABLES.contains(&base) {
             continue;
         }
-        if ticker.vol_idr < 250_000_000.0 || !ticker.vol_idr.is_finite() {
+        if ticker.vol_idr < 1_000_000_000.0 || !ticker.vol_idr.is_finite() {
             continue;
         }
 
@@ -530,7 +531,7 @@ pub async fn build_top_gainers_response() -> Result<TopGainersResponse, ClientEr
         } else {
             0.0
         };
-        if spread_pct > 1.2 {
+        if spread_pct > 0.65 {
             continue;
         }
 

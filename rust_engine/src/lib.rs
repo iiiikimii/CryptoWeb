@@ -526,20 +526,24 @@ fn build_daily_buy_picks(
         if coin.last_price <= 0.0
             || coin.high_24h <= coin.low_24h
             || coin.low_24h <= 0.0
-            || coin.volume_24h_idr < 1_000_000_000.0
-            || coin.spread_pct > 0.45
+            || coin.volume_24h_idr < 2_000_000_000.0
+            || coin.spread_pct > 0.25
         {
             continue;
         }
 
-        // Anti Pisau Jatuh & Anti FOMO Pucuk: tolak koin merah turun atau sudah terbang terlalu tinggi
-        if coin.change_24h_percent < -1.5 || coin.change_24h_percent > 13.0 {
+        // Anti Pisau Jatuh & Anti FOMO Pucuk: wajib hijau sehat (+0,3% s/d +9%) — tolak koin merah & pucuk!
+        if coin.change_24h_percent < 0.3 || coin.change_24h_percent > 9.0 {
             continue;
         }
 
-        // Saat BTC jatuh keras, tolak BTC sendiri & tolak altcoin yang tidak benar-benar hijau kuat
+        // Saat BTC jatuh keras, tolak BTC sendiri & tolak altcoin yang tidak benar-benar kuat & besar
         let rel_vs_btc = coin.change_24h_percent - btc_change_24h;
-        if btc_is_red && (coin.pair == "btcidr" || coin.change_24h_percent < 0.5 || rel_vs_btc < 3.5)
+        if btc_is_red
+            && (coin.pair == "btcidr"
+                || coin.change_24h_percent < 1.0
+                || rel_vs_btc < 3.5
+                || coin.volume_24h_idr < 4_000_000_000.0)
         {
             continue;
         }

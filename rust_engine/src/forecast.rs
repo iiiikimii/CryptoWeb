@@ -225,8 +225,8 @@ fn select_top_candidates(
             continue;
         }
 
-        // Likuiditas minimum Rp 750 Juta & spread maksimal 0,65%
-        if ticker.vol_idr < 750_000_000.0 || !ticker.vol_idr.is_finite() {
+        // Likuiditas KETAT Anti-Micin: minimal Rp 2,5 Miliar & spread tipis <= 0,30%
+        if ticker.vol_idr < 2_500_000_000.0 || !ticker.vol_idr.is_finite() {
             continue;
         }
 
@@ -235,7 +235,7 @@ fn select_top_candidates(
         } else {
             0.0
         };
-        if spread_pct > 0.65 {
+        if spread_pct > 0.30 {
             continue;
         }
 
@@ -801,23 +801,23 @@ fn analyze_candidate_strict(
     let mut gates_passed: u8 = 0;
     let mut failed_gates: Vec<String> = Vec::new();
 
-    // Gerbang 1: Anti Pisau Jatuh & Anti Beli Pucuk
-    let gate1_ok = cand.change_24h_percent >= -2.0
-        && cand.change_24h_percent <= 14.0
+    // Gerbang 1: Anti Pisau Jatuh & Anti Beli Pucuk (Wajib hijau sehat 0% s/d +9% & RSI <= 63)
+    let gate1_ok = cand.change_24h_percent >= 0.0
+        && cand.change_24h_percent <= 9.0
         && !last_1h_dump
-        && rsi_1h <= 68.0;
+        && rsi_1h <= 63.0;
     if gate1_ok {
         gates_passed += 1;
-    } else if cand.change_24h_percent < -2.0 {
+    } else if cand.change_24h_percent < 0.0 {
         failed_gates.push(format!(
-            "Gerbang 1 GAGAL: Sedang turun {:+.2}% dalam 24 jam (risiko menangkap pisau jatuh).",
+            "Gerbang 1 GAGAL: Sedang merah {:+.2}% dalam 24 jam (dilarang menangkap pisau jatuh).",
             cand.change_24h_percent
         ));
     } else if last_1h_dump {
         failed_gates.push("Gerbang 1 GAGAL: Candle 1 Jam terakhir merah penuh (tekanan jual aktif).".to_string());
     } else {
         failed_gates.push(format!(
-            "Gerbang 1 GAGAL: Harga sudah terlalu tinggi/overbought (24j {:+.1}%, RSI 1H {:.0}).",
+            "Gerbang 1 GAGAL: Harga sudah terlalu tinggi/overbought (24j {:+.1}% > 9% atau RSI 1H {:.0} > 63).",
             cand.change_24h_percent, rsi_1h
         ));
     }
@@ -847,15 +847,18 @@ fn analyze_candidate_strict(
         ));
     }
 
-    // Gerbang 4: Proteksi Leader BTC/IDR (Anti-Crash Guard)
+    // Gerbang 4: Proteksi Leader BTC/IDR & Breadth Pasar Indodax (Anti-Crash Guard)
     let btc_is_red_crash = market_health.regime_tone == "bearish";
+    let weak_breadth = market_health.indodax_green_pct < 45;
     let gate4_ok = if cand.pair == "btcidr" {
         !btc_is_red_crash && up_4h && up_1h
-    } else if btc_is_red_crash {
-        // Saat BTC jatuh, altcoin HANYA boleh lulus jika benar-benar tahan banting & hijau
-        relative_strength_vs_btc >= 3.0 && cand.change_24h_percent >= 0.0
+    } else if btc_is_red_crash || weak_breadth {
+        // Saat mayoritas pasar Indodax merah (<45% hijau) atau BTC crash, HANYA loloskan koin besar yg sangat kuat!
+        relative_strength_vs_btc >= 3.0
+            && cand.change_24h_percent >= 1.0
+            && cand.volume_24h_idr >= 4_000_000_000.0
     } else {
-        relative_strength_vs_btc >= -1.5
+        relative_strength_vs_btc >= -1.0
     };
     if gate4_ok {
         gates_passed += 1;
@@ -866,29 +869,34 @@ fn analyze_candidate_strict(
         ));
     } else {
         failed_gates.push(format!(
-            "Gerbang 4 GAGAL: Pasar BTC sedang merah ({:+.2}%) dan koin ini belum cukup kuat melawan arus (RS vs BTC {:+.2}%).",
-            market_health.btc_change_24h, relative_strength_vs_btc
+            "Gerbang 4 GAGAL: Mayoritas pasar Indodax lemah ({}% hijau, BTC {:+.2}%) — koin belum cukup kuat melawan arus (RS {:+.2}%).",
+            market_health.indodax_green_pct, market_health.btc_change_24h, relative_strength_vs_btc
         ));
     }
 
-    // Gerbang 5: Validasi Orderbook Live & Spread Indodax
-    let gate5_ok = cand.spread_pct <= 0.45 && buyer_pressure_pct >= 46.0;
+    // Gerbang 5: Validasi Orderbook Live & Spread Ultra-Tipis Indodax (Anti-Slippage)
+    let gate5_ok = cand.spread_pct <= 0.30 && buyer_pressure_pct >= 52.0;
     if gate5_ok {
         gates_passed += 1;
     } else {
         failed_gates.push(format!(
-            "Gerbang 5 GAGAL: Tekanan jual orderbook terlalu tebal ({:.0}% Bid) atau spread lebar ({:.2}%).",
+            "Gerbang 5 GAGAL: Dukungan Bid orderbook kurang kuat ({:.0}% < 52%) atau spread terlalu lebar ({:.2}% > 0,30%).",
             buyer_pressure_pct, cand.spread_pct
         ));
     }
 
-    // Gerbang 6: Bukti Backtest 10 Hari Nyata Indodax (Minimal Win Rate >= 55% jika ada >= 3 sinyal uji)
-    let gate6_ok = backtest_trades < 3 || backtest_win_rate >= 55;
+    // Gerbang 6: Bukti Backtest 10 Hari Nyata Indodax (WAJIB terbukti >= 2 setup & Win Rate >= 60%, nol lolos gratis!)
+    let gate6_ok = backtest_trades >= 2 && backtest_win_rate >= 60;
     if gate6_ok {
         gates_passed += 1;
+    } else if backtest_trades < 2 {
+        failed_gates.push(
+            "Gerbang 6 GAGAL: Belum cukup bukti historis setup menang dalam 10 hari terakhir (< 2 sinyal uji) — dilarang spekulasi."
+                .to_string(),
+        );
     } else {
         failed_gates.push(format!(
-            "Gerbang 6 GAGAL: Backtest 10 hari koin ini hanya menang {}/{} ({}% < 55%) — terlalu sering kena Stop Loss.",
+            "Gerbang 6 GAGAL: Backtest 10 hari koin ini hanya menang {}/{} ({}% < 60%) — terlalu rawan kena Stop Loss.",
             backtest_wins, backtest_trades, backtest_win_rate
         ));
     }

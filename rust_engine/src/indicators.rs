@@ -1280,7 +1280,7 @@ pub fn build_trade_advisor(
         ));
     }
 
-    let safety_score = safety.clamp(10, 96) as u8;
+    let raw_safety_score = safety.clamp(10, 96) as u8;
 
     // 8. Tentukan Keputusan Realistis + Jenis Setup
     let entry_str = format_idr_inline(ideal_entry_price);
@@ -1294,19 +1294,27 @@ pub fn build_trade_advisor(
         || (chart_downtrend && candle_pattern_bias == "bearish" && !rsi_turning_up)
         || (chart_downtrend && mtf_trend_15m == "bearish");
     let macro_crash_block = (btc_change_24h <= -3.0 && mtf_trend_15m == "bearish")
-        || (indodax_green_pct < 28 && !chart_uptrend);
+        || (indodax_green_pct < 32 && !chart_uptrend);
     let confirmed_oversold_bounce = rsi_val <= 36.0
         && rsi_turning_up
         && candle_pattern_bias == "bullish"
-        && orderbook.buyer_pressure_pct >= 54.0;
-    let can_buy = safety_score >= 68
+        && orderbook.buyer_pressure_pct >= 55.0
+        && activity.buy_volume_pct >= 56.0;
+    let healthy_fee_edge = realistic_tp1_net_pct >= 0.85 && live_spread_pct <= 0.35;
+    let healthy_market_context =
+        indodax_green_pct >= 42 || (change_24h_percent >= 2.0 && activity.buy_volume_pct >= 62.0);
+    let can_buy = raw_safety_score >= 72
         && green_flags.len() >= 3
         && green_flags.len() > red_flags.len()
         && !chart_downtrend
         && !macro_crash_block
         && !is_dump_volume_trap
         && news_sentiment != "bearish"
-        && (mtf_trend_15m != "bearish" || confirmed_oversold_bounce);
+        && healthy_fee_edge
+        && healthy_market_context
+        && activity.buy_volume_pct >= 54.0
+        && orderbook.buyer_pressure_pct >= 50.0
+        && (mtf_trend_15m == "bullish" || confirmed_oversold_bounce);
 
     let (action, action_label, setup_type, order_type, wait_condition) = if is_dump_volume_trap {
         (
@@ -1319,7 +1327,7 @@ pub fn build_trade_advisor(
                 symbol, drop_from_high_pct, activity.sell_volume_pct
             ),
         )
-    } else if rsi_val > 70.0 || pos_in_swing > 0.92 {
+    } else if rsi_val > 68.0 || pos_in_swing > 0.90 {
         (
             "take_profit".to_string(),
             "AREA PUCUK — JANGAN BELI / AMBIL PROFIT".to_string(),
@@ -1331,26 +1339,26 @@ pub fn build_trade_advisor(
             ),
         )
     } else if activity.trades_last_1m <= 2
-        || live_spread_pct > 0.75
+        || live_spread_pct > 0.50
         || is_falling_knife
         || macro_crash_block
-        || safety_score < 46
+        || raw_safety_score < 48
     {
         (
             "avoid".to_string(),
-            "JANGAN BELI — TREN TURUN / PASAR RAWAN MINUS".to_string(),
+            "JANGAN BELI — SEPI / TREN TURUN / RAWAN MINUS".to_string(),
             "Mode Proteksi Modal".to_string(),
             "TAHAN SALDO RUPIAH (JANGAN MASUK)".to_string(),
             format!(
-                "Chart {}m atau tren 15m/BTC sedang merah turun. Tahan Rupiah Anda! Baru evaluasi lagi jika tren 15m berbalik naik & candle {}m tutup kuat di atas EMA 21.",
-                timeframe, timeframe
+                "Transaksi terlalu sepi ({} trx/mnt), spread lebar ({:.2}%), atau tren {}m/15m sedang lemah. Tahan Rupiah Anda! Baru evaluasi lagi jika arus beli aktif & candle {}m tutup kuat di atas EMA 21.",
+                activity.trades_last_1m, live_spread_pct, timeframe, timeframe
             ),
         )
     } else if can_buy {
         let setup = if chart_uptrend {
-            "Scalp Ikuti Tren"
+            "Ikuti Tren Sehat"
         } else {
-            "Scalp Pantulan Terkonfirmasi"
+            "Pantulan Terkonfirmasi"
         };
         (
             "buy".to_string(),
@@ -1358,8 +1366,8 @@ pub fn build_trade_advisor(
             setup.to_string(),
             format!("LIMIT BUY (MAKER) DI {}", entry_str),
             format!(
-                "Konfirmasi multi-indikator valid (Skor {}/100)! Pasang antrean Limit Beli di {} dengan TP 1 di {} (+{:.2}%) dan SL wajib di {}.",
-                safety_score, entry_str, tp1_str, realistic_tp1_pct, sl_str
+                "Konfirmasi multi-indikator valid (Skor {}/100, Beli {:.0}% vs Jual {:.0}%)! Pasang antrean Limit Beli di {} dengan TP 1 di {} (+{:.2}% · Net +{:.2}%) dan SL wajib di {}.",
+                raw_safety_score.max(72), activity.buy_volume_pct, activity.sell_volume_pct, entry_str, tp1_str, realistic_tp1_pct, realistic_tp1_net_pct, sl_str
             ),
         )
     } else {
@@ -1369,10 +1377,19 @@ pub fn build_trade_advisor(
             "Pantau Saja (Belum Entry)".to_string(),
             "JANGAN MASUK DULU — TUNGGU KONFIRMASI".to_string(),
             format!(
-                "Konfirmasi belum cukup kuat (Skor {}/100). JANGAN pasang beli dulu — tunggu EMA 9 memotong ke atas EMA 21 dengan dukungan volume & candle hijau tutup kuat.",
-                safety_score
+                "Konfirmasi belum lengkap (Skor {}/100). Syarat anti-rugi: tren 15m naik, arus beli ≥ 54%, spread ≤ 0,35%, & net profit setelah fee ≥ 0,85%. Tahan Rupiah dulu!",
+                raw_safety_score.min(64)
             ),
         )
+    };
+
+    // SINKRONISASI KETAT SKOR VS KEPUTUSAN (Anti-Kontradiksi: avoid TIDAK BOLEH pernah tampil skor 86!)
+    let safety_score: u8 = match action.as_str() {
+        "avoid" => raw_safety_score.min(38),
+        "take_profit" => raw_safety_score.min(48),
+        "wait" => raw_safety_score.min(64),
+        "buy" => raw_safety_score.max(72),
+        _ => raw_safety_score.min(60),
     };
 
     // 9. Proyeksi Arah Ke Depan Spesifik Timeframe (Skenario Naik vs Skenario Batal)

@@ -522,11 +522,29 @@ export const ForecastRadar: React.FC<ForecastRadarProps> = ({
               <span>Radar Koin Layak Beli (Menit · Jam · Esok Hari H+1)</span>
             </h2>
             <p className="text-xs sm:text-sm text-zinc-400 max-w-3xl leading-relaxed">
-              Setiap koin WAJIB lulus <strong>6 Gerbang Anti-Minus</strong> (15m, 1H, 4H, 1D, Orderbook
-              Live, kekuatan relatif vs BTC, &amp; Backtest 10 hari ≥ 55%). Koin yang sedang merah
-              atau tren turun (termasuk BTC jika sedang anjlok) <strong>otomatis diblokir</strong>{' '}
-              agar Anda tidak lagi tertipu sinyal beli palsu.
+              Setiap koin WAJIB lulus <strong>6 Gerbang Anti-Minus Ketat</strong>: likuiditas besar{' '}
+              <strong>≥ Rp 2,5 Miliar</strong> (anti-micin), spread <strong>≤ 0,30%</strong>, hijau
+              sehat 0%–9% (RSI ≤ 63), struktur 15m/1H/4H/1D naik, Bid ≥ 52%, &amp;{' '}
+              <strong>wajib terbukti Backtest 10 hari ≥ 60%</strong> (nol koin spekulasi).
             </p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 pt-1.5 text-[11px]">
+              <div className="rounded-lg border border-emerald-500/20 bg-emerald-500/[0.05] px-2.5 py-1.5 text-emerald-200">
+                <strong>1. Wajib Limit Order:</strong> Antre di harga Limit, JANGAN Market Buy
+                (hemat fee &amp; spread Indodax 0,51%+).
+              </div>
+              <div className="rounded-lg border border-sky-500/20 bg-sky-500/[0.05] px-2.5 py-1.5 text-sky-200">
+                <strong>2. Pakai Chart 15m:</strong> Hindari noise 1m/3m agar target TP (+2%–4%)
+                menang jauh di atas fee 0,51%.
+              </div>
+              <div className="rounded-lg border border-amber-500/20 bg-amber-500/[0.05] px-2.5 py-1.5 text-amber-200">
+                <strong>3. 0 Koin = Tahan Rupiah:</strong> Saat pasar &lt;45% hijau, tidak entry
+                berarti Anda menyelamatkan modal!
+              </div>
+              <div className="rounded-lg border border-rose-500/20 bg-rose-500/[0.05] px-2.5 py-1.5 text-rose-200">
+                <strong>4. Disiplin SL &amp; Porsi:</strong> Maks 50% modal/posisi &amp; langsung
+                pasang SL setelah order terisi.
+              </div>
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
