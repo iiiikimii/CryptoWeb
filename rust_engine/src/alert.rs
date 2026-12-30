@@ -1045,26 +1045,31 @@ pub async fn dispatch_telegram_alert(
         }
     }
 
-    // BUBBLE 3A: Khusus ORDER PAUS BELI BESAR (POTENSI NAIK / CALON TOP GAINER)
+    // BUBBLE 3A: Khusus PRE-SURGE +20% & ORDER PAUS BELI BESAR (DETEKSI DINI SEBELUM MELEDAK!)
     if !fresh_whale_buys.is_empty() {
         fresh_whale_buys.truncate(2);
         let mut wb_blocks: Vec<String> = Vec::new();
         for wb in &fresh_whale_buys {
             alerted_pairs.push(format!("WBUY:{}", wb.symbol));
             wb_blocks.push(format!(
-                "🐋 <b>{}</b> — Skor Order <b>{}/100</b>\n\
-                ├ Harga Live   : <code>{}</code> ({:+.2}%)\n\
-                ├ 📈 Arus Order : <b>{:.1}% BELI Agresif</b> (Net Inflow +Rp {:.1} Jt)\n\
-                ├ 🐳 Order Paus : <b>{}x transaksi besar</b> (Terbesar Rp {:.1} Jt)\n\
+                "🚀 <b>{}</b> — Kesiapan +20%: <b>{}/100</b>\n\
+                ├ ⏱️ Estimasi   : <i>{}</i>\n\
+                ├ Harga Live   : <code>{}</code> ({:+.2}% · Trigger <code>{}</code>)\n\
+                ├ 📈 Order Flow : <b>{:.1}% BELI</b> (Inflow +Rp {:.1} Jt · RVOL 15m <b>{:.2}x</b>)\n\
+                ├ 🐳 Order Paus : <b>{}x order besar</b> (Terbesar Rp {:.1} Jt)\n\
                 ├ 🎯 Antre Limit: <code>{}</code>\n\
                 ├ 💰 TP 1 / TP 2: <code>{}</code> (+{:.1}%) / <code>{}</code> (+{:.1}%)\n\
+                ├ 🏆 Target +20%: <code>{}</code> (<b>+{:.1}%</b>)\n\
                 └ 🛡️ SL Wajib  : <code>{}</code> (-{:.1}%)",
                 escape_html(&wb.symbol),
-                wb.gainer_score,
+                wb.surge_20pct_readiness,
+                escape_html(&wb.lead_time_estimate),
                 format_idr_pretty(wb.last_price),
                 wb.change_24h_percent,
+                format_idr_pretty(wb.breakout_trigger_price),
                 wb.buy_flow_pct,
                 wb.net_inflow_idr / 1_000_000.0,
+                wb.rvol_15m,
                 wb.whale_buy_count.max(1),
                 wb.largest_buy_idr / 1_000_000.0,
                 format_idr_pretty(wb.entry_limit_price),
@@ -1072,19 +1077,21 @@ pub async fn dispatch_telegram_alert(
                 wb.tp1_pct,
                 format_idr_pretty(wb.tp2_price),
                 wb.tp2_pct,
+                format_idr_pretty(wb.runner_price),
+                wb.runner_pct,
                 format_idr_pretty(wb.sl_price),
                 wb.sl_pct
             ));
         }
 
         let wbuy_bubble = format!(
-            "🐋 <b>ORDER PAUS BELI BESAR — POTENSI NAIK!</b>\n\
-            <i>⏰ {:02}:{:02} WIB · 100% Data Transaksi Live Indodax</i>\n\
+            "🚀 <b>DETEKSI DINI CALON TOP GAINER (+20%+)</b>\n\
+            <i>⏰ {:02}:{:02} WIB · Pre-Surge Radar &amp; Order Paus Live Indodax</i>\n\
             ━━━━━━━━━━━━━━━━━━\n\n\
             {}\n\n\
             ━━━━━━━━━━━━━━━━━━\n\
-            ⚠️ <i>Gunakan maks 15%–25% modal, jual bertahap di TP 1 &amp; disiplin SL!</i>\n\
-            🔗 <a href=\"{}\">Cek Chart 15m di IndodaxPulse</a>",
+            ⚠️ <i>Jual 40% di TP 1 lalu geser SL ke harga beli (BEP) agar bebas risiko saat mengejar +20%+!</i>\n\
+            🔗 <a href=\"{}\">Buka Radar Top Gainer (+20%) di IndodaxPulse</a>",
             wib_h,
             wib_m,
             wb_blocks.join("\n\n"),

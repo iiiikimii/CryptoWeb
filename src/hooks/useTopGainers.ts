@@ -6,7 +6,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { TopGainersResponse } from '../types/market';
 
-const GAINERS_CACHE_KEY = 'indodax_top_gainers_cache_v1';
+const GAINERS_CACHE_KEY = 'indodax_top_gainers_cache_v2';
 const GAINERS_POLL_MS = 25_000;
 
 function isValidGainersCache(data: unknown): data is TopGainersResponse {
@@ -16,6 +16,7 @@ function isValidGainersCache(data: unknown): data is TopGainersResponse {
     typeof g.scannedPairs === 'number' &&
     Array.isArray(g.buyBreakouts) &&
     Array.isArray(g.earlyRadar) &&
+    Array.isArray(g.liveTopGainers) &&
     typeof g.updatedAt === 'number'
   );
 }

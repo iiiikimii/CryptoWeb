@@ -409,6 +409,23 @@ export interface ForecastResponse {
   updatedAt: number;
 }
 
+export interface LiveIndodaxGainer {
+  rank: number;
+  pair: string;
+  symbol: string;
+  baseAsset: string;
+  name: string;
+  lastPrice: number;
+  change24hPercent: number;
+  high24h: number;
+  low24h: number;
+  dropFromHighPct: number;
+  volume24hIdr: number;
+  spreadPct: number;
+  isOver20pct: boolean;
+  statusTag: string;
+}
+
 export interface TopGainerCandidate {
   pair: string;
   symbol: string;
@@ -417,11 +434,20 @@ export interface TopGainerCandidate {
   actionStatus: 'buy_breakout' | 'watch_breakout';
   badgeLabel: string;
   horizonLabel: string;
+  preSurgeStage: 'ignition' | 'coiling' | 'building';
+  leadTimeEstimate: string;
   gainerScore: number;
+  surge20pctReadiness: number;
   lastPrice: number;
+  breakoutTriggerPrice: number;
   change24hPercent: number;
   volume24hIdr: number;
   spreadPct: number;
+  rvol15m: number;
+  bbBandwidth15m: number;
+  isBbSqueeze: boolean;
+  upsideHeadroom10dPct: number;
+  historicalMax24hSurgePct: number;
   buyFlowPct: number;
   sellFlowPct: number;
   recentBuyIdr: number;
@@ -432,6 +458,7 @@ export interface TopGainerCandidate {
   tradesLast5m: number;
   orderbookBidPct: number;
   askOverhead5pctIdr: number;
+  askOverhead20pctIdr: number;
   thinAskRatio: number;
   entryLimitPrice: number;
   tp1Price: number;
@@ -442,6 +469,7 @@ export interface TopGainerCandidate {
   runnerPct: number;
   slPrice: number;
   slPct: number;
+  sparkline1h: number[];
   reasons: string[];
   riskNote: string;
 }
@@ -465,8 +493,10 @@ export interface WhaleSellAlert {
 export interface TopGainersResponse {
   scannedPairs: number;
   orderflowAnalyzed: number;
+  over20pctTodayCount: number;
   buyBreakouts: TopGainerCandidate[];
   earlyRadar: TopGainerCandidate[];
+  liveTopGainers: LiveIndodaxGainer[];
   whaleSellAlerts?: WhaleSellAlert[];
   updatedAt: number;
 }

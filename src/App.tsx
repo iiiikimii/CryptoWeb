@@ -1,17 +1,19 @@
 /**
  * Root Layout — IndodaxPulse Pro Crypto Analysis, Scalping & Real-Time News Platform.
  *
- * 4 Tab Utama yang Rapi & Nyaman:
+ * 5 Tab Utama yang Rapi & Nyaman:
  * 1. `Chart & Analisis`: Hero koin + Sinyal + Candlestick (EMA 9/21/50) + RSI + Analisis 7 Indikator & Entry Bertahap + Orderbook + Kalkulator/Paper Trading
- * 2. `Saran Buy Hari Ini`: Kandidat buy harian real-time dari Rust lengkap dengan grafik mini & TP/SL
- * 3. `Berita & Sesi Pasar`: Jam buka/tutup sesi pasar dunia (WIB), Fear & Greed Index, Calling Koin dari Berita, & Feed Berita Crypto real-time
- * 4. `Semua Koin Indodax`: Seluruh 430+ pasar IDR dengan pencarian, filter, bintang favorit, & grafik mini di setiap koin
+ * 2. `Proyeksi & Saran Buy`: Proyeksi 6/6 Gerbang Anti-Minus, Perisai Modal & Target Harian, + Kandidat Buy Harian
+ * 3. `Top Gainers (+20%)`: Deteksi Dini Calon Top Gainer (+20%+) menit/jam sebelum spike + Papan Live Top Gainers Resmi Indodax
+ * 4. `Berita & Sesi Pasar`: Jam buka/tutup sesi pasar dunia (WIB), Fear & Greed Index, Calling Koin dari Berita, & Feed Berita Crypto real-time
+ * 5. `Volume & Semua Koin`: Seluruh 430+ pasar IDR dengan pencarian, filter, bintang favorit, & grafik mini di setiap koin
  */
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   BarChart3,
+  Flame,
   Globe2,
   Newspaper,
   Send,
@@ -48,7 +50,7 @@ import { useTelegramAlerts } from './hooks/useTelegramAlerts';
 import { useTopGainers } from './hooks/useTopGainers';
 import { SUPPORTED_COINS, type TimeframeOption } from './types/market';
 
-type MainView = 'studio' | 'picks' | 'news' | 'markets';
+type MainView = 'studio' | 'picks' | 'gainers' | 'news' | 'markets';
 type ExecutionTab = 'calculator' | 'paper';
 
 const USER_CAPITAL_KEY = 'indodax_user_capital_idr_v1';
@@ -381,6 +383,37 @@ export const App: React.FC = () => {
 
             <button
               type="button"
+              onClick={() => setMainView('gainers')}
+              className={`inline-flex items-center gap-2 px-3.5 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all ${mainView === 'gainers'
+                  ? 'bg-white text-zinc-950 shadow-sm'
+                  : 'text-zinc-400 hover:text-white'
+                }`}
+            >
+              <Flame className={`w-4 h-4 ${mainView === 'gainers' ? 'text-amber-600' : 'text-amber-400'}`} />
+              <span>Top Gainers (+20%)</span>
+              {(gainers?.buyBreakouts.length ?? 0) > 0 ? (
+                <span
+                  className={`text-[11px] font-mono px-1.5 py-0.5 rounded-md ${mainView === 'gainers'
+                      ? 'bg-fuchsia-600 text-white'
+                      : 'bg-fuchsia-500/20 text-fuchsia-300'
+                    }`}
+                >
+                  {gainers?.buyBreakouts.length} Pre
+                </span>
+              ) : (gainers?.over20pctTodayCount ?? 0) > 0 ? (
+                <span
+                  className={`text-[11px] font-mono px-1.5 py-0.5 rounded-md ${mainView === 'gainers'
+                      ? 'bg-amber-600 text-white'
+                      : 'bg-amber-500/15 text-amber-300'
+                    }`}
+                >
+                  {gainers?.over20pctTodayCount}
+                </span>
+              ) : null}
+            </button>
+
+            <button
+              type="button"
               onClick={() => setMainView('news')}
               className={`inline-flex items-center gap-2 px-3.5 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all ${mainView === 'news'
                   ? 'bg-white text-zinc-950 shadow-sm'
@@ -482,6 +515,37 @@ export const App: React.FC = () => {
             </button>
           </div>
         )}
+
+        {/* Banner Cepat Deteksi Dini Calon Top Gainer (+20%+) bila ada koin Siap Breakout */}
+        {(gainers?.buyBreakouts.length ?? 0) > 0 &&
+          mainView !== 'gainers' &&
+          mainView !== 'picks' && (
+            <div className="rounded-2xl border border-fuchsia-500/35 bg-gradient-to-r from-fuchsia-500/15 via-amber-500/10 to-emerald-500/10 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2 text-xs text-fuchsia-100">
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-fuchsia-500 text-zinc-950 font-extrabold text-[11px]">
+                  🚀 PRE-SURGE +20% ({gainers?.buyBreakouts.length})
+                </span>
+                <span className="font-semibold">
+                  {(gainers?.buyBreakouts ?? [])
+                    .map((c) => `${c.symbol} (${c.surge20pctReadiness}/100)`)
+                    .join(' · ')}
+                </span>
+                <span className="text-fuchsia-200/80 hidden sm:inline">
+                  — Terdeteksi di fase awal sebelum lonjakan besar
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setMainView('gainers');
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+                className="px-3.5 py-1.5 rounded-xl bg-fuchsia-400 hover:bg-fuchsia-300 text-zinc-950 font-bold text-xs shrink-0"
+              >
+                Buka Radar Top Gainers (+20%) →
+              </button>
+            </div>
+          )}
 
         {/* Posisi Buy Terkunci Permanen (tampil di semua tab sampai user tutup sendiri) */}
         <LockedBuyPositionsBar
@@ -716,6 +780,34 @@ export const App: React.FC = () => {
           </div>
         )}
 
+        {mainView === 'gainers' && (
+          <div className="space-y-6">
+            <TopGainersRadar
+              gainers={gainers}
+              selectedPair={selectedPair}
+              isFavorite={isFavorite}
+              isPositionLocked={isPositionLocked}
+              onLockGainer={(coin) =>
+                lockPosition({
+                  pair: coin.pair,
+                  symbol: coin.symbol,
+                  baseAsset: coin.baseAsset,
+                  entryPrice: coin.entryLimitPrice,
+                  tp1Price: coin.tp1Price,
+                  tp2Price: coin.tp2Price,
+                  slPrice: coin.slPrice,
+                  horizonLabel: coin.horizonLabel,
+                })
+              }
+              onSelectCoinWithTf={handleSelectCoinWithTf}
+              onToggleFavorite={toggleFavorite}
+              isLoading={isLoadingGainers}
+              error={gainersError}
+              onRefresh={refetchGainers}
+            />
+          </div>
+        )}
+
         {mainView === 'news' && (
           <MarketNewsHub
             news={news}
@@ -781,14 +873,14 @@ export const App: React.FC = () => {
         aria-label="Navigasi Mobile"
         className="md:hidden fixed bottom-0 inset-x-0 z-40 border-t border-white/[0.08] bg-[#0D1119]/95 backdrop-blur-xl safe-bottom"
       >
-        <div className="grid grid-cols-4 px-2 pt-1.5">
+        <div className="grid grid-cols-5 px-1.5 pt-1.5">
           <button
             type="button"
             onClick={() => {
               setMainView('studio');
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
-            className={`flex flex-col items-center justify-center gap-1 py-1.5 rounded-xl text-[11px] font-semibold transition-colors ${mainView === 'studio' ? 'text-emerald-400' : 'text-zinc-400'
+            className={`flex flex-col items-center justify-center gap-1 py-1.5 rounded-xl text-[10px] font-semibold transition-colors ${mainView === 'studio' ? 'text-emerald-400' : 'text-zinc-400'
               }`}
           >
             <BarChart3 className="w-5 h-5" />
@@ -801,13 +893,29 @@ export const App: React.FC = () => {
               setMainView('picks');
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
-            className={`relative flex flex-col items-center justify-center gap-1 py-1.5 rounded-xl text-[11px] font-semibold transition-colors ${mainView === 'picks' ? 'text-emerald-400' : 'text-zinc-400'
+            className={`relative flex flex-col items-center justify-center gap-1 py-1.5 rounded-xl text-[10px] font-semibold transition-colors ${mainView === 'picks' ? 'text-emerald-400' : 'text-zinc-400'
               }`}
           >
             <Target className="w-5 h-5" />
             <span>Proyeksi</span>
             {(forecast?.actionableBuys.length ?? 0) > 0 && (
-              <span className="absolute top-1 right-4 w-2 h-2 rounded-full bg-emerald-400" />
+              <span className="absolute top-1 right-3 w-2 h-2 rounded-full bg-emerald-400" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setMainView('gainers');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            className={`relative flex flex-col items-center justify-center gap-1 py-1.5 rounded-xl text-[10px] font-semibold transition-colors ${mainView === 'gainers' ? 'text-fuchsia-400' : 'text-zinc-400'
+              }`}
+          >
+            <Flame className="w-5 h-5" />
+            <span>Gainers</span>
+            {(gainers?.buyBreakouts.length ?? 0) > 0 && (
+              <span className="absolute top-1 right-3 w-2 h-2 rounded-full bg-fuchsia-400" />
             )}
           </button>
 
@@ -817,13 +925,13 @@ export const App: React.FC = () => {
               setMainView('news');
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
-            className={`relative flex flex-col items-center justify-center gap-1 py-1.5 rounded-xl text-[11px] font-semibold transition-colors ${mainView === 'news' ? 'text-emerald-400' : 'text-zinc-400'
+            className={`relative flex flex-col items-center justify-center gap-1 py-1.5 rounded-xl text-[10px] font-semibold transition-colors ${mainView === 'news' ? 'text-emerald-400' : 'text-zinc-400'
               }`}
           >
             <Newspaper className="w-5 h-5" />
             <span>Berita</span>
             {newsCallsCount > 0 && (
-              <span className="absolute top-1 right-4 w-2 h-2 rounded-full bg-sky-400" />
+              <span className="absolute top-1 right-3 w-2 h-2 rounded-full bg-sky-400" />
             )}
           </button>
 
@@ -833,7 +941,7 @@ export const App: React.FC = () => {
               setMainView('markets');
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
-            className={`flex flex-col items-center justify-center gap-1 py-1.5 rounded-xl text-[11px] font-semibold transition-colors ${mainView === 'markets' ? 'text-emerald-400' : 'text-zinc-400'
+            className={`flex flex-col items-center justify-center gap-1 py-1.5 rounded-xl text-[10px] font-semibold transition-colors ${mainView === 'markets' ? 'text-emerald-400' : 'text-zinc-400'
               }`}
           >
             <Globe2 className="w-5 h-5" />
