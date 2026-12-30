@@ -1188,18 +1188,22 @@ pub fn build_trade_advisor(
         green_flags.push(format!("RSI {}m di zona sehat ({:.1}) untuk lanjut naik.", timeframe, rsi_val));
     }
 
-    // Orderbook & Spread
-    if activity.trades_last_1m <= 2 {
+    // Orderbook, Likuiditas Nyata 15m/500-Trade, & Spread (Anti-Flicker: koin Rp 1M+ tidak boleh ditolak hanya karena jeda 60 detik!)
+    let recent_flow_idr = activity.recent_buy_idr + activity.recent_sell_idr;
+    let truly_illiquid = activity.level == "quiet" && recent_flow_idr < 15_000_000.0;
+
+    if truly_illiquid {
         safety -= 20;
         red_flags.push(format!(
-            "Transaksi sangat sepi ({} trx/mnt) — rawan order tidak laku.",
-            activity.trades_last_1m
+            "Transaksi sangat sepi (aliran order hanya Rp {:.1} Jt) — rawan order lambat laku.",
+            recent_flow_idr / 1_000_000.0
         ));
     } else if orderbook.buyer_pressure_pct >= 53.0 {
         safety += 9;
         green_flags.push(format!(
-            "Tekanan beli lebih tebal ({:.1}% Bid) & aktif ({} trx/mnt).",
-            orderbook.buyer_pressure_pct, activity.trades_last_1m
+            "Tekanan beli Orderbook tebal ({:.1}% Bid) & likuiditas aktif (Rp {:.0} Jt perputaran terbaru).",
+            orderbook.buyer_pressure_pct,
+            (recent_flow_idr / 1_000_000.0).max(1.0)
         ));
     } else if orderbook.seller_pressure_pct >= 62.0 {
         safety -= 10;
@@ -1339,7 +1343,7 @@ pub fn build_trade_advisor(
                 timeframe, swing_high_str, entry_str
             ),
         )
-    } else if activity.trades_last_1m <= 2
+    } else if truly_illiquid
         || live_spread_pct > 0.50
         || is_falling_knife
         || macro_crash_block
@@ -1351,8 +1355,8 @@ pub fn build_trade_advisor(
             "Mode Proteksi Modal".to_string(),
             "TAHAN SALDO RUPIAH (JANGAN MASUK)".to_string(),
             format!(
-                "Transaksi terlalu sepi ({} trx/mnt), spread lebar ({:.2}%), atau tren {}m/15m sedang lemah. Tahan Rupiah Anda! Baru evaluasi lagi jika arus beli aktif & candle {}m tutup kuat di atas EMA 21.",
-                activity.trades_last_1m, live_spread_pct, timeframe, timeframe
+                "Likuiditas sepi, spread lebar ({:.2}%), atau tren {}m/15m sedang turun. Tahan Rupiah Anda! Baru evaluasi lagi jika arus beli aktif & candle {}m tutup kuat di atas EMA 21.",
+                live_spread_pct, timeframe, timeframe
             ),
         )
     } else if can_buy {

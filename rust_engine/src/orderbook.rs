@@ -107,7 +107,9 @@ pub fn analyze_orderbook(depth: &IndodaxDepthRaw, top_n: usize) -> OrderbookAnal
 /// Ini krusial untuk mendeteksi JEBAKAN VOLUME (volume besar tapi 65%+ adalah aksi JUAL/DUMPING).
 pub fn analyze_trade_activity(trades: &[IndodaxTradeRaw], now_ts: i64) -> MarketActivity {
     let cutoff = now_ts - 60;
+    let cutoff_15m = now_ts - 900;
     let mut trades_last_1m = 0usize;
+    let mut trades_last_15m = 0usize;
     let mut buy_trades_1m = 0usize;
     let mut sell_trades_1m = 0usize;
 
@@ -122,6 +124,9 @@ pub fn analyze_trade_activity(trades: &[IndodaxTradeRaw], now_ts: i64) -> Market
 
     for trade in trades {
         let is_buy = trade.trade_type.eq_ignore_ascii_case("buy");
+        if trade.date >= cutoff_15m {
+            trades_last_15m += 1;
+        }
         if trade.date >= cutoff {
             trades_last_1m += 1;
             if is_buy {
@@ -265,12 +270,12 @@ pub fn analyze_trade_activity(trades: &[IndodaxTradeRaw], now_ts: i64) -> Market
         )
     };
 
-    let (level, status) = if trades_last_1m > 20 {
+    let (level, status) = if trades_last_1m > 12 || trades_last_15m >= 40 {
         ("busy".to_string(), "Ramai (Cocok Scalping)".to_string())
-    } else if trades_last_1m >= 6 {
-        ("normal".to_string(), "Normal".to_string())
+    } else if trades_last_1m >= 2 || trades_last_15m >= 6 || total_vol_idr >= 30_000_000.0 {
+        ("normal".to_string(), "Aktif & Likuid".to_string())
     } else {
-        ("quiet".to_string(), "Sepi".to_string())
+        ("quiet".to_string(), "Sepi (Waspada Spread)".to_string())
     };
 
     MarketActivity {
