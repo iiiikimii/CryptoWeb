@@ -30,12 +30,14 @@ static GAINERS_CACHE: OnceLock<Mutex<Option<(i64, TopGainersResponse)>>> = OnceL
 
 const EXCLUDED_STABLES: &[&str] = &[
     "usdt", "usdc", "idrt", "dai", "busd", "fdusd", "pyusd", "usde", "tusd", "usdd", "usdp",
-    "rlusd", "eur", "eurs", "xaut", "paxg", "gusd",
+    "rlusd", "eur", "eurs", "xaut", "paxg", "gusd", "indr", "okusd", "gid",
 ];
 
-/// Mega-cap lambat dikecualikan dari radar khusus +20% (tetap dianalisis di Forecast 6/6 & Chart Utama)
-/// agar slot Pre-Surge fokus pada koin Indodax yang benar-benar lincah mencetak kenaikan +15% s/d +100%+.
-const EXCLUDED_SLOW_MEGACAPS_FOR_20PCT: &[&str] = &["btc", "eth"];
+/// Koin global major lambat dikecualikan penuh dari radar khusus +20% (tetap bisa dicek di Chart Utama)
+/// agar 100% slot Pre-Surge fokus pada altcoin non-global Indodax yang lincah mencetak +15% s/d +100%+.
+const EXCLUDED_SLOW_MEGACAPS_FOR_20PCT: &[&str] = &[
+    "btc", "eth", "sol", "xrp", "bnb", "doge", "ada", "trx",
+];
 
 /// Papan peringkat koin yang SUDAH menjadi Top Gainer di Indodax hari ini (mirip tab Top Gainers aplikasi Indodax).
 #[derive(Debug, Clone, Serialize)]
@@ -549,16 +551,16 @@ fn evaluate_pre_surge_candidate(bundle: SeedDeepBundle, now_ts: i64) -> Option<T
         )
     };
 
-    let is_strong_breakout = seed.volume_24h_idr >= 750_000_000.0
-        && buy_flow_pct >= 60.0
-        && net_inflow_idr >= 10_000_000.0
-        && orderbook_bid_pct >= 51.0
-        && seed.spread_pct <= 0.45
+    let is_strong_breakout = seed.volume_24h_idr >= 250_000_000.0
+        && buy_flow_pct >= 58.0
+        && net_inflow_idr >= 8_000_000.0
+        && orderbook_bid_pct >= 50.0
+        && seed.spread_pct <= 0.50
         && (-0.5..=16.0).contains(&seed.change_24h_percent)
-        && (whale_buy_count >= 2 || (whale_buy_count >= 1 && rvol_15m >= 1.45))
+        && (whale_buy_count >= 2 || (whale_buy_count >= 1 && rvol_15m >= 1.35))
         && up_15m
-        && gainer_score >= 70
-        && surge_20pct_readiness >= 64;
+        && gainer_score >= 68
+        && surge_20pct_readiness >= 62;
 
     let (action_status, badge_label) = if is_strong_breakout {
         (
@@ -887,11 +889,11 @@ pub async fn build_top_gainers_response() -> Result<TopGainersResponse, ClientEr
             });
         }
 
-        // 3. SELEKSI KHUSUS PRE-SURGE SEEDS (SEBELUM NAIK 20%! Fase awal -0.8% s/d +16.0%, koin lincah & likuid)
+        // 3. SELEKSI KHUSUS PRE-SURGE SEEDS NON-GLOBAL (SEBELUM NAIK 20%! Fase awal -0.8% s/d +16.0%, altcoin lincah)
         if EXCLUDED_SLOW_MEGACAPS_FOR_20PCT.contains(&base) {
             continue;
         }
-        if ticker.vol_idr < 400_000_000.0 || !ticker.vol_idr.is_finite() || spread_pct > 0.55 {
+        if ticker.vol_idr < 150_000_000.0 || !ticker.vol_idr.is_finite() || spread_pct > 0.60 {
             continue;
         }
         if !(-0.8..=16.0).contains(&change_24h_percent) || drop_from_high_pct <= -8.0 {

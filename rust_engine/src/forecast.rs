@@ -27,8 +27,11 @@ const INDODAX_ROUND_TRIP_FEE_PCT: f64 = 0.51;
 
 const EXCLUDED_STABLE_BASES: &[&str] = &[
     "usdt", "usdc", "idrt", "dai", "busd", "fdusd", "pyusd", "usde", "tusd", "usdd", "usdp",
-    "rlusd", "eur", "eurs", "xaut", "paxg", "gusd",
+    "rlusd", "eur", "eurs", "xaut", "paxg", "gusd", "indr", "okusd", "gid",
 ];
+
+/// Kuota maksimal 2 koin global major agar minimal 6 dari 8 slot Proyeksi Esok Hari diisi altcoin non-global Indodax!
+const GLOBAL_MAJOR_BASES: &[&str] = &["btc", "eth", "sol", "xrp", "bnb", "doge", "ada", "trx"];
 
 /// Cache memori 55 detik agar pemindaian 10 koin + orderbook + backtest instan & aman rate-limit.
 static FORECAST_CACHE: OnceLock<Mutex<Option<(i64, ForecastResponse)>>> = OnceLock::new();
@@ -226,8 +229,8 @@ fn select_top_candidates(
             continue;
         }
 
-        // Likuiditas Sehat Anti-Micin: minimal Rp 1,0 Miliar & spread tipis <= 0,38%
-        if ticker.vol_idr < 1_000_000_000.0 || !ticker.vol_idr.is_finite() {
+        // Likuiditas Sehat Anti-Micin Mati: minimal Rp 300 Juta & spread tipis <= 0,46% (terbuka untuk altcoin non-global!)
+        if ticker.vol_idr < 300_000_000.0 || !ticker.vol_idr.is_finite() {
             continue;
         }
 
@@ -236,7 +239,7 @@ fn select_top_candidates(
         } else {
             0.0
         };
-        if spread_pct > 0.38 {
+        if spread_pct > 0.46 {
             continue;
         }
 
@@ -327,9 +330,26 @@ fn select_top_candidates(
             .partial_cmp(&a.pre_score)
             .unwrap_or(std::cmp::Ordering::Equal)
     });
-    pool.truncate(8);
 
-    (scanned_pairs, pool)
+    // Diversifikasi Anti-Monopoli Global Major: batasi koin global maks 2 slot agar minimal 6 slot diisi Altcoin Non-Global!
+    let mut diversified: Vec<PreCandidate> = Vec::with_capacity(8);
+    let mut major_count = 0usize;
+    for item in pool {
+        let base_l = item.base_asset.to_ascii_lowercase();
+        let is_major = GLOBAL_MAJOR_BASES.contains(&base_l.as_str());
+        if is_major {
+            if major_count >= 2 {
+                continue;
+            }
+            major_count += 1;
+        }
+        diversified.push(item);
+        if diversified.len() >= 8 {
+            break;
+        }
+    }
+
+    (scanned_pairs, diversified)
 }
 
 async fn fetch_1h_pair(
@@ -889,7 +909,7 @@ fn analyze_candidate_strict(
         // Saat pasar selektif/konsolidasi (28%–44% hijau), loloskan koin yang terbukti mengalahkan BTC
         relative_strength_vs_btc >= 1.0
             && cand.change_24h_percent >= 0.2
-            && cand.volume_24h_idr >= 1_000_000_000.0
+            && cand.volume_24h_idr >= 300_000_000.0
     } else {
         relative_strength_vs_btc >= -1.0
     };
@@ -909,12 +929,12 @@ fn analyze_candidate_strict(
 
     // Gerbang 5: Validasi Orderbook Live + Arus Transaksi Beli Nyata + Spread Tipis Indodax
     let gate5_ok =
-        cand.spread_pct <= 0.38 && buyer_pressure_pct >= 51.0 && trade_buy_flow_pct >= 52.0;
+        cand.spread_pct <= 0.46 && buyer_pressure_pct >= 51.0 && trade_buy_flow_pct >= 52.0;
     if gate5_ok {
         gates_passed += 1;
     } else {
         failed_gates.push(format!(
-            "Gerbang 5 GAGAL: Dukungan Bid ({:.0}% < 51%), Arus Transaksi Beli ({:.0}% < 52%), atau Spread terlalu lebar ({:.2}% > 0,38%).",
+            "Gerbang 5 GAGAL: Dukungan Bid ({:.0}% < 51%), Arus Transaksi Beli ({:.0}% < 52%), atau Spread terlalu lebar ({:.2}% > 0,46%).",
             buyer_pressure_pct, trade_buy_flow_pct, cand.spread_pct
         ));
     }

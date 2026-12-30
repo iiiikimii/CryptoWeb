@@ -43,8 +43,11 @@ const INDODAX_ROUND_TRIP_FEE_PCT: f64 = 0.51;
 /// (tetap muncul di daftar Semua Koin agar bisa dipantau/difavoritkan).
 const EXCLUDED_DAILY_PICK_BASES: &[&str] = &[
     "usdt", "usdc", "idrt", "dai", "busd", "fdusd", "pyusd", "usde", "tusd", "usdd", "usdp",
-    "rlusd", "eur", "eurs", "xaut", "paxg", "gusd",
+    "rlusd", "eur", "eurs", "xaut", "paxg", "gusd", "indr", "okusd", "gid",
 ];
+
+/// Batasi koin global major maksimal 2 dari 6 slot agar minimal 4 slot diisi altcoin lincah non-global Indodax!
+const GLOBAL_MAJOR_SCALP_BASES: &[&str] = &["btc", "eth", "sol", "xrp", "bnb", "doge", "ada", "trx"];
 
 /// Mengurai query string sederhana dengan batas panjang (maks 256 byte, 10 parameter)
 /// untuk mencegah penyalahgunaan query string raksasa (DoS guard).
@@ -710,9 +713,9 @@ async fn build_daily_buy_picks(
         if coin.last_price <= 0.0
             || coin.high_24h <= coin.low_24h
             || coin.low_24h <= 0.0
-            || coin.volume_24h_idr < 750_000_000.0
-            || coin.spread_pct > 0.38
-            || coin.drop_from_high_pct <= -6.5
+            || coin.volume_24h_idr < 200_000_000.0
+            || coin.spread_pct > 0.48
+            || coin.drop_from_high_pct <= -7.0
         {
             continue;
         }
@@ -792,7 +795,12 @@ async fn build_daily_buy_picks(
             score += 4.0;
         }
 
-        let base_score = safe_clamp(score, 50.0, 92.0).round() as u8;
+        // Bonus ekstra untuk altcoin non-global lincah yang mengalahkan BTC
+        if !GLOBAL_MAJOR_SCALP_BASES.contains(&base_lower.as_str()) && rel_vs_btc >= 0.5 {
+            score += 6.0;
+        }
+
+        let base_score = safe_clamp(score, 50.0, 93.0).round() as u8;
         seeds.push((coin.clone(), rel_vs_btc, pos_in_range, base_score));
     }
 
@@ -800,9 +808,25 @@ async fn build_daily_buy_picks(
         b.3.cmp(&a.3)
             .then_with(|| b.0.volume_24h_idr.total_cmp(&a.0.volume_24h_idr))
     });
-    seeds.truncate(6);
 
-    let mut it = seeds.into_iter();
+    // Kuota Anti-Monopoli Global Major: maksimal 2 koin global agar minimal 4 slot diisi Altcoin Non-Global!
+    let mut diversified_seeds: Vec<(ScreenerCoin, f64, f64, u8)> = Vec::with_capacity(6);
+    let mut major_cnt = 0usize;
+    for item in seeds {
+        let base_l = item.0.base_asset.to_ascii_lowercase();
+        if GLOBAL_MAJOR_SCALP_BASES.contains(&base_l.as_str()) {
+            if major_cnt >= 2 {
+                continue;
+            }
+            major_cnt += 1;
+        }
+        diversified_seeds.push(item);
+        if diversified_seeds.len() >= 6 {
+            break;
+        }
+    }
+
+    let mut it = diversified_seeds.into_iter();
     let s0 = it.next();
     let s1 = it.next();
     let s2 = it.next();
