@@ -427,7 +427,7 @@ export function useTelegramAlerts(
 
   // 1b. OTOMATIS kirim Bubble Order Paus BELI / JUAL BESAR begitu terdeteksi di Radar Order Flow
   useEffect(() => {
-    const whaleBuys = (gainers?.buyBreakouts ?? []).filter((b) => b.buyFlowPct >= 62);
+    const whaleBuys = (gainers?.buyBreakouts ?? []).filter((b) => b.buyFlowPct >= 60);
     const whaleSells = (gainers?.whaleSellAlerts ?? []).filter((s) => s.sellFlowPct >= 66);
     if (whaleBuys.length === 0 && whaleSells.length === 0) return;
 

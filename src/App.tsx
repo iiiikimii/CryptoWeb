@@ -155,7 +155,7 @@ export const App: React.FC = () => {
     isLoading: isLoadingGainers,
     error: gainersError,
     refetchGainers,
-  } = useTopGainers();
+  } = useTopGainers(screener);
 
   const {
     config: tgConfig,
@@ -516,6 +516,38 @@ export const App: React.FC = () => {
           </div>
         )}
 
+        {/* Banner Cepat Radar Scalping Cuan Harian (15m + Order Flow Live) saat belum ada 6/6 Swing Buy */}
+        {(forecast?.actionableBuys.length ?? 0) === 0 &&
+          dailyPicks.length > 0 &&
+          mainView !== 'picks' && (
+            <div className="rounded-2xl border border-sky-500/35 bg-gradient-to-r from-sky-500/15 via-emerald-500/10 to-transparent px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2 text-xs text-sky-100">
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-sky-400 text-zinc-950 font-extrabold text-[11px]">
+                  ⚡ SCALPING CUAN HARIAN 15M ({dailyPicks.length})
+                </span>
+                <span className="font-semibold">
+                  {dailyPicks
+                    .slice(0, 4)
+                    .map((p) => `${p.symbol} (Net +${p.netProfitPct.toFixed(1)}%)`)
+                    .join(' · ')}
+                </span>
+                <span className="text-sky-200/80 hidden sm:inline">
+                  — Terverifikasi Chart 15m + Order Flow Beli Live Indodax
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setMainView('picks');
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+                className="px-3.5 py-1.5 rounded-xl bg-sky-400 hover:bg-sky-300 text-zinc-950 font-bold text-xs shrink-0"
+              >
+                Lihat Entry &amp; Cuan Rupiah →
+              </button>
+            </div>
+          )}
+
         {/* Banner Cepat Deteksi Dini Calon Top Gainer (+20%+) bila ada koin Siap Breakout */}
         {(gainers?.buyBreakouts.length ?? 0) > 0 &&
           mainView !== 'gainers' &&
@@ -706,6 +738,69 @@ export const App: React.FC = () => {
               onChangeCapitalIdr={handleChangeUserCapital}
             />
 
+            {/* Kompas Peluang Cuan Harian Real-Time (3 Jalur Terverifikasi Data Resmi Indodax) */}
+            <div className="rounded-2xl border border-emerald-500/25 bg-gradient-to-r from-[#0F1A1C] via-[#111722] to-[#141320] p-4 flex flex-wrap items-center justify-between gap-3">
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center gap-2 text-xs font-extrabold text-white">
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-[10px]">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                    REAL-TIME SYNC 2–3,5 DETIK · 100% DATA RESMI INDODAX
+                  </span>
+                  <span>Kompas 3 Jalur Cuan Harian Anda Saat Ini:</span>
+                </div>
+                <p className="text-[11px] sm:text-xs text-zinc-300">
+                  <strong>1)</strong> Swing 6/6 Gerbang:{' '}
+                  <strong className="text-emerald-300">
+                    {forecast?.actionableBuys.length ?? 0} koin
+                  </strong>{' '}
+                  · <strong>2)</strong> Scalping Cepat 15m + Order Flow:{' '}
+                  <strong className="text-sky-300">{dailyPicks.length} koin</strong> ·{' '}
+                  <strong>3)</strong> Pre-Surge Top Gainer (+20%+):{' '}
+                  <strong className="text-fuchsia-300">
+                    {(gainers?.buyBreakouts.length ?? 0) + (gainers?.earlyRadar.length ?? 0)} koin
+                  </strong>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  refetchNow();
+                  refetchForecast();
+                  refetchGainers();
+                }}
+                className="px-3.5 py-2 rounded-xl bg-white/[0.07] hover:bg-white/[0.13] border border-white/[0.1] text-xs font-bold text-white transition-colors"
+              >
+                Segarkan Semua Radar Sekarang
+              </button>
+            </div>
+
+            {/* Tampilkan Radar Scalping Cuan Harian 15m langsung di atas bila 6/6 Swing sedang 0 koin agar user langsung melihat peluang harian valid */}
+            {(forecast?.actionableBuys.length ?? 0) === 0 && dailyPicks.length > 0 && (
+              <DailyBuyPicks
+                picks={dailyPicks}
+                userCapitalIdr={userCapitalIdr}
+                selectedPair={selectedPair}
+                isFavorite={isFavorite}
+                isPositionLocked={isPositionLocked}
+                onLockPick={(pick) =>
+                  lockPosition({
+                    pair: pick.pair,
+                    symbol: pick.symbol,
+                    baseAsset: pick.baseAsset,
+                    entryPrice: pick.entryPrice,
+                    tp1Price: pick.takeProfitPrice,
+                    tp2Price: pick.takeProfitPrice * 1.015,
+                    slPrice: pick.stopLossPrice,
+                    horizonLabel: 'Scalping Harian 15m',
+                  })
+                }
+                onSelectPair={handleSelectCoin}
+                onSelectCoinWithTf={handleSelectCoinWithTf}
+                onToggleFavorite={toggleFavorite}
+                isLoading={isLoadingScreener}
+              />
+            )}
+
             <ForecastRadar
               forecast={forecast}
               newsCalls={news?.coinCalls ?? []}
@@ -756,27 +851,31 @@ export const App: React.FC = () => {
               onRefresh={refetchGainers}
             />
 
-            <DailyBuyPicks
-              picks={dailyPicks}
-              selectedPair={selectedPair}
-              isFavorite={isFavorite}
-              isPositionLocked={isPositionLocked}
-              onLockPick={(pick) =>
-                lockPosition({
-                  pair: pick.pair,
-                  symbol: pick.symbol,
-                  baseAsset: pick.baseAsset,
-                  entryPrice: pick.entryPrice,
-                  tp1Price: pick.takeProfitPrice,
-                  tp2Price: pick.takeProfitPrice * 1.015,
-                  slPrice: pick.stopLossPrice,
-                  horizonLabel: 'Saran Buy Harian',
-                })
-              }
-              onSelectPair={handleSelectCoin}
-              onToggleFavorite={toggleFavorite}
-              isLoading={isLoadingScreener}
-            />
+            {(forecast?.actionableBuys.length ?? 0) > 0 || dailyPicks.length === 0 ? (
+              <DailyBuyPicks
+                picks={dailyPicks}
+                userCapitalIdr={userCapitalIdr}
+                selectedPair={selectedPair}
+                isFavorite={isFavorite}
+                isPositionLocked={isPositionLocked}
+                onLockPick={(pick) =>
+                  lockPosition({
+                    pair: pick.pair,
+                    symbol: pick.symbol,
+                    baseAsset: pick.baseAsset,
+                    entryPrice: pick.entryPrice,
+                    tp1Price: pick.takeProfitPrice,
+                    tp2Price: pick.takeProfitPrice * 1.015,
+                    slPrice: pick.stopLossPrice,
+                    horizonLabel: 'Scalping Harian 15m',
+                  })
+                }
+                onSelectPair={handleSelectCoin}
+                onSelectCoinWithTf={handleSelectCoinWithTf}
+                onToggleFavorite={toggleFavorite}
+                isLoading={isLoadingScreener}
+              />
+            ) : null}
           </div>
         )}
 

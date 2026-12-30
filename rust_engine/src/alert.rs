@@ -845,7 +845,7 @@ pub async fn dispatch_telegram_alert(
             .lock()
         {
             for wb in &g.buy_breakouts {
-                if wb.buy_flow_pct < 62.0 {
+                if wb.buy_flow_pct < 60.0 {
                     continue;
                 }
                 let key = hash_key(&format!("{}:wbuy:{}", chat_hash, wb.pair));

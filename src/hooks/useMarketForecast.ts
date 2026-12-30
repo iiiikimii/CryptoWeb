@@ -15,8 +15,8 @@ import type { ForecastCoin, ForecastResponse, ScreenerCoin } from '../types/mark
 const FORECAST_CACHE_KEY = 'indodax_forecast_cache_v2';
 const ACTIVE_HOLD_KEY = 'indodax_active_buy_hold_v1';
 const HOLD_TTL_MS = 60 * 60 * 1000; // 60 menit siklus sinyal aktif anti-hilang
-const FORECAST_POLL_ACTIVE_MS = 20_000;
-const FORECAST_POLL_BACKGROUND_MS = 45_000;
+const FORECAST_POLL_ACTIVE_MS = 12_000;
+const FORECAST_POLL_BACKGROUND_MS = 40_000;
 
 interface HeldBuyEntry {
   firstSeenAt: number;
@@ -225,7 +225,17 @@ export function useMarketForecast(screener: ScreenerCoin[] = []) {
       waitMap.set(w.pair, w);
     }
 
-    const mergedBuys: ForecastCoin[] = [...rawForecast.actionableBuys];
+    const mergedBuys: ForecastCoin[] = rawForecast.actionableBuys.map((coin) => {
+      const live = screenerMap.get(coin.pair);
+      if (!live) return coin;
+      return {
+        ...coin,
+        lastPrice: live.lastPrice,
+        change24hPercent: live.change24hPercent,
+        volume24hIdr: live.volume24hIdr,
+        spreadPct: live.spreadPct ?? coin.spreadPct,
+      };
+    });
     const presentPairs = new Set(mergedBuys.map((c) => c.pair));
     const now = Date.now();
 
@@ -276,10 +286,33 @@ export function useMarketForecast(screener: ScreenerCoin[] = []) {
     }
 
     // Pastikan koin yang sedang aktif di Saran Buy tidak dobel muncul di daftar Ditolak/Pantauan
-    const filteredWait = rawForecast.watchlistWait.filter((w) => !presentPairs.has(w.pair));
+    // sekaligus sinkronkan harga live 3,5 detik pada seluruh kartu pantauan & BTC
+    const filteredWait = rawForecast.watchlistWait
+      .filter((w) => !presentPairs.has(w.pair))
+      .map((w) => {
+        const live = screenerMap.get(w.pair);
+        if (!live) return w;
+        return {
+          ...w,
+          lastPrice: live.lastPrice,
+          change24hPercent: live.change24hPercent,
+          volume24hIdr: live.volume24hIdr,
+          spreadPct: live.spreadPct ?? w.spreadPct,
+        };
+      });
+
+    const liveBtc = screenerMap.get('btcidr');
+    const syncedHealth = liveBtc
+      ? {
+          ...rawForecast.marketHealth,
+          btcPriceIdr: liveBtc.lastPrice,
+          btcChange24h: liveBtc.change24hPercent,
+        }
+      : rawForecast.marketHealth;
 
     return {
       ...rawForecast,
+      marketHealth: syncedHealth,
       actionableBuys: mergedBuys,
       watchlistWait: filteredWait,
       candidates: [...mergedBuys, ...filteredWait],

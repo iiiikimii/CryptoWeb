@@ -25,13 +25,17 @@ use serde::Serialize;
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
-/// Cache 20 detik agar pemindaian multi-sinyal cepat & aman terhadap rate-limit Indodax.
+/// Cache 10 detik agar pemindaian Pre-Surge real-time, responsif, & tetap aman terhadap rate-limit Indodax.
 static GAINERS_CACHE: OnceLock<Mutex<Option<(i64, TopGainersResponse)>>> = OnceLock::new();
 
 const EXCLUDED_STABLES: &[&str] = &[
     "usdt", "usdc", "idrt", "dai", "busd", "fdusd", "pyusd", "usde", "tusd", "usdd", "usdp",
     "rlusd", "eur", "eurs", "xaut", "paxg", "gusd",
 ];
+
+/// Mega-cap lambat dikecualikan dari radar khusus +20% (tetap dianalisis di Forecast 6/6 & Chart Utama)
+/// agar slot Pre-Surge fokus pada koin Indodax yang benar-benar lincah mencetak kenaikan +15% s/d +100%+.
+const EXCLUDED_SLOW_MEGACAPS_FOR_20PCT: &[&str] = &["btc", "eth"];
 
 /// Papan peringkat koin yang SUDAH menjadi Top Gainer di Indodax hari ini (mirip tab Top Gainers aplikasi Indodax).
 #[derive(Debug, Clone, Serialize)]
@@ -425,6 +429,11 @@ fn evaluate_pre_surge_candidate(bundle: SeedDeepBundle, now_ts: i64) -> Option<T
     let (upside_headroom_10d_pct, historical_max_24h_surge_pct) =
         compute_10d_surge_elasticity(&candles_1h, seed.last_price);
 
+    // Wajib punya elastisitas historis nyata >= 11,5%/24j agar layak disebut kandidat calon Top Gainer (+20%+)
+    if historical_max_24h_surge_pct < 11.5 {
+        return None;
+    }
+
     // Harga Pemicu Breakout Lokal (puncak 12 candle 15m terakhir = 3 jam terakhir)
     let local_resist_3h = if c15_closed.len() >= 12 {
         c15_closed[c15_closed.len() - 12..]
@@ -540,16 +549,16 @@ fn evaluate_pre_surge_candidate(bundle: SeedDeepBundle, now_ts: i64) -> Option<T
         )
     };
 
-    let is_strong_breakout = seed.volume_24h_idr >= 1_000_000_000.0
-        && buy_flow_pct >= 62.0
-        && net_inflow_idr >= 12_000_000.0
-        && orderbook_bid_pct >= 52.0
-        && seed.spread_pct <= 0.42
-        && (-0.5..=14.0).contains(&seed.change_24h_percent)
-        && (whale_buy_count >= 2 || (whale_buy_count >= 1 && rvol_15m >= 1.6))
+    let is_strong_breakout = seed.volume_24h_idr >= 750_000_000.0
+        && buy_flow_pct >= 60.0
+        && net_inflow_idr >= 10_000_000.0
+        && orderbook_bid_pct >= 51.0
+        && seed.spread_pct <= 0.45
+        && (-0.5..=16.0).contains(&seed.change_24h_percent)
+        && (whale_buy_count >= 2 || (whale_buy_count >= 1 && rvol_15m >= 1.45))
         && up_15m
-        && gainer_score >= 72
-        && surge_20pct_readiness >= 68;
+        && gainer_score >= 70
+        && surge_20pct_readiness >= 64;
 
     let (action_status, badge_label) = if is_strong_breakout {
         (
@@ -763,7 +772,7 @@ pub async fn build_top_gainers_response() -> Result<TopGainersResponse, ClientEr
     let now_ts = IndodaxClient::now_unix_secs();
     if let Ok(guard) = GAINERS_CACHE.get_or_init(|| Mutex::new(None)).lock() {
         if let Some((ts, cached)) = guard.as_ref() {
-            if now_ts - *ts < 20 {
+            if now_ts - *ts < 10 {
                 return Ok(cached.clone());
             }
         }
@@ -878,11 +887,14 @@ pub async fn build_top_gainers_response() -> Result<TopGainersResponse, ClientEr
             });
         }
 
-        // 3. SELEKSI KHUSUS PRE-SURGE SEEDS (SEBELUM NAIK 20%! Hanya fase awal -1.0% s/d +14.0%)
-        if ticker.vol_idr < 450_000_000.0 || !ticker.vol_idr.is_finite() || spread_pct > 0.55 {
+        // 3. SELEKSI KHUSUS PRE-SURGE SEEDS (SEBELUM NAIK 20%! Fase awal -0.8% s/d +16.0%, koin lincah & likuid)
+        if EXCLUDED_SLOW_MEGACAPS_FOR_20PCT.contains(&base) {
             continue;
         }
-        if !(-1.0..=14.0).contains(&change_24h_percent) || drop_from_high_pct <= -8.0 {
+        if ticker.vol_idr < 400_000_000.0 || !ticker.vol_idr.is_finite() || spread_pct > 0.55 {
+            continue;
+        }
+        if !(-0.8..=16.0).contains(&change_24h_percent) || drop_from_high_pct <= -8.0 {
             continue;
         }
 
@@ -892,6 +904,15 @@ pub async fn build_top_gainers_response() -> Result<TopGainersResponse, ClientEr
             0.5
         };
         if pos_in_range < 0.45 {
+            continue;
+        }
+
+        let range_24h_pct = if low_24h > 0.0 && high_24h > low_24h {
+            ((high_24h - low_24h) / low_24h) * 100.0
+        } else {
+            0.0
+        };
+        if range_24h_pct < 1.8 {
             continue;
         }
 
@@ -909,14 +930,14 @@ pub async fn build_top_gainers_response() -> Result<TopGainersResponse, ClientEr
             continue;
         }
 
-        // Skor bibit Pre-Surge: sukai koin likuid yang menempel di dekat High harian (siap breakout) tapi masih +0.5%..+10%
-        let vol_score = (ticker.vol_idr / 1_000_000_000.0).min(30.0) * 1.15;
-        let early_sweet_spot = if (0.5..=9.5).contains(&change_24h_percent) {
-            24.0 + change_24h_percent * 1.4
-        } else if change_24h_percent > 9.5 {
-            20.0
+        // Skor bibit Pre-Surge: batasi dominasi volume mega-cap (cap 8 Miliar) agar altcoin lincah berpeluang +20%+ tampil di atas!
+        let vol_score = (ticker.vol_idr / 1_000_000_000.0).min(8.0) * 1.8;
+        let early_sweet_spot = if (0.5..=10.5).contains(&change_24h_percent) {
+            25.0 + change_24h_percent * 1.35
+        } else if change_24h_percent > 10.5 {
+            24.0
         } else {
-            10.0
+            11.0
         };
         let seed_score =
             early_sweet_spot + vol_score + pos_in_range * 22.0 - spread_pct * 18.0;
@@ -949,7 +970,7 @@ pub async fn build_top_gainers_response() -> Result<TopGainersResponse, ClientEr
     }
 
     pre_surge_seeds.sort_by(|a, b| b.seed_score.total_cmp(&a.seed_score));
-    pre_surge_seeds.truncate(6);
+    pre_surge_seeds.truncate(8);
     dump_watch_seeds.sort_by(|a, b| b.volume_24h_idr.total_cmp(&a.volume_24h_idr));
     dump_watch_seeds.truncate(2);
 
@@ -960,26 +981,30 @@ pub async fn build_top_gainers_response() -> Result<TopGainersResponse, ClientEr
     let s3 = ps_it.next();
     let s4 = ps_it.next();
     let s5 = ps_it.next();
+    let s6 = ps_it.next();
+    let s7 = ps_it.next();
 
     let mut dw_it = dump_watch_seeds.into_iter();
     let d0 = dw_it.next();
     let d1 = dw_it.next();
 
-    // Batch 1 & Batch 2 sopan + dilindungi timeout 7 detik agar anti-504 Vercel
+    // Batch 1 & Batch 2 sopan (8 Pre-Surge + 2 Dump Watch) + dilindungi timeout 7 detik agar anti-504 Vercel
     let fetched_bundles = tokio::time::timeout(Duration::from_secs(7), async {
-        let (b0, b1, b2, wd0) = tokio::join!(
+        let (b0, b1, b2, b3, wd0) = tokio::join!(
             fetch_pre_surge_bundle(&client, s0, true),
             fetch_pre_surge_bundle(&client, s1, true),
             fetch_pre_surge_bundle(&client, s2, true),
+            fetch_pre_surge_bundle(&client, s3, true),
             fetch_pre_surge_bundle(&client, d0, false),
         );
-        let (b3, b4, b5, wd1) = tokio::join!(
-            fetch_pre_surge_bundle(&client, s3, true),
+        let (b4, b5, b6, b7, wd1) = tokio::join!(
             fetch_pre_surge_bundle(&client, s4, true),
             fetch_pre_surge_bundle(&client, s5, true),
+            fetch_pre_surge_bundle(&client, s6, true),
+            fetch_pre_surge_bundle(&client, s7, true),
             fetch_pre_surge_bundle(&client, d1, false),
         );
-        ([b0, b1, b2, b3, b4, b5], [wd0, wd1])
+        ([b0, b1, b2, b3, b4, b5, b6, b7], [wd0, wd1])
     })
     .await;
 

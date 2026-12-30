@@ -51,7 +51,7 @@
       "headers": [
         {
           "key": "Cache-Control",
-          "value": "s-maxage=2, stale-while-revalidate=6"
+          "value": "s-maxage=1, stale-while-revalidate=3"
         },
         {
           "key": "X-Content-Type-Options",
@@ -64,7 +64,7 @@
       "headers": [
         {
           "key": "Cache-Control",
-          "value": "s-maxage=4, stale-while-revalidate=10"
+          "value": "s-maxage=2, stale-while-revalidate=5"
         },
         {
           "key": "X-Content-Type-Options",
@@ -90,7 +90,7 @@
       "headers": [
         {
           "key": "Cache-Control",
-          "value": "s-maxage=20, stale-while-revalidate=40"
+          "value": "s-maxage=8, stale-while-revalidate=12"
         },
         {
           "key": "X-Content-Type-Options",

@@ -36,7 +36,7 @@ async fn handler(req: Request) -> Result<Response<ResponseBody>, Error> {
                 .status(200)
                 .header("Content-Type", "application/json; charset=utf-8")
                 .header("X-Content-Type-Options", "nosniff")
-                .header("Cache-Control", "s-maxage=2, stale-while-revalidate=6")
+                .header("Cache-Control", "s-maxage=1, stale-while-revalidate=3")
                 .body(ResponseBody::from(body))?)
         }
         Err(_) => {

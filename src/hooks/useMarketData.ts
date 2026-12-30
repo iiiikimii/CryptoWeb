@@ -31,9 +31,9 @@ interface UseMarketDataResult {
   refetchNow: () => void;
 }
 
-const MARKET_POLL_INTERVAL_MS = 2500;
-const RETRY_POLL_INTERVAL_MS = 3500;
-const SCREENER_POLL_INTERVAL_MS = 5000;
+const MARKET_POLL_INTERVAL_MS = 2000;
+const RETRY_POLL_INTERVAL_MS = 3000;
+const SCREENER_POLL_INTERVAL_MS = 3500;
 const FETCH_TIMEOUT_MS = 12000;
 
 const MARKET_CACHE_PREFIX = 'indodax_last_market_';

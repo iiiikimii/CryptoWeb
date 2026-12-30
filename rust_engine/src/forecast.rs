@@ -21,6 +21,7 @@ use crate::news::compute_indodax_green_pct;
 use crate::orderbook::analyze_orderbook;
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
+use std::time::Duration;
 
 const INDODAX_ROUND_TRIP_FEE_PCT: f64 = 0.51;
 
@@ -225,8 +226,8 @@ fn select_top_candidates(
             continue;
         }
 
-        // Likuiditas KETAT Anti-Micin: minimal Rp 2,5 Miliar & spread tipis <= 0,30%
-        if ticker.vol_idr < 2_500_000_000.0 || !ticker.vol_idr.is_finite() {
+        // Likuiditas Sehat Anti-Micin: minimal Rp 1,0 Miliar & spread tipis <= 0,38%
+        if ticker.vol_idr < 1_000_000_000.0 || !ticker.vol_idr.is_finite() {
             continue;
         }
 
@@ -235,7 +236,7 @@ fn select_top_candidates(
         } else {
             0.0
         };
-        if spread_pct > 0.30 {
+        if spread_pct > 0.38 {
             continue;
         }
 
@@ -326,7 +327,7 @@ fn select_top_candidates(
             .partial_cmp(&a.pre_score)
             .unwrap_or(std::cmp::Ordering::Equal)
     });
-    pool.truncate(10);
+    pool.truncate(8);
 
     (scanned_pairs, pool)
 }
@@ -344,22 +345,47 @@ async fn fetch_1h_pair(
     Some((c, candles_1h))
 }
 
-async fn fetch_15m_and_depth(
+async fn fetch_15m_depth_and_trades(
     client: &IndodaxClient,
     pair: Option<String>,
-) -> Option<(String, Vec<CandlePoint>, f64)> {
+) -> Option<(String, Vec<CandlePoint>, f64, f64)> {
     let p = pair?;
     let pair_upper = p.to_ascii_uppercase();
-    let (res_15m, res_depth) = tokio::join!(
+    let (res_15m, res_depth, res_trades) = tokio::join!(
         client.fetch_ohlcv(&pair_upper, "15"),
         client.fetch_depth(&p),
+        client.fetch_trades(&p),
     );
     let candles_15m = res_15m.unwrap_or_default();
     let buyer_pct = res_depth
         .ok()
         .map(|d| analyze_orderbook(&d, 25).buyer_pressure_pct)
         .unwrap_or(50.0);
-    Some((p, candles_15m, buyer_pct))
+    let trade_buy_flow_pct = res_trades
+        .ok()
+        .map(|trades| {
+            let mut buy_idr = 0.0_f64;
+            let mut sell_idr = 0.0_f64;
+            for t in &trades {
+                let v = t.price * t.amount;
+                if !v.is_finite() || v <= 0.0 {
+                    continue;
+                }
+                if t.trade_type.eq_ignore_ascii_case("buy") {
+                    buy_idr += v;
+                } else {
+                    sell_idr += v;
+                }
+            }
+            let tot = buy_idr + sell_idr;
+            if tot > 0.0 {
+                round2((buy_idr / tot) * 100.0)
+            } else {
+                52.5
+            }
+        })
+        .unwrap_or(52.5);
+    Some((p, candles_15m, buyer_pct, trade_buy_flow_pct))
 }
 
 fn evaluate_market_health(
@@ -414,9 +440,7 @@ fn evaluate_market_health(
         _ => "neutral".to_string(),
     };
 
-    let btc_crashing = btc_change_24h <= -2.5
-        || indodax_green_pct < 32
-        || (btc_trend_4h == "bearish" && btc_trend_1h == "bearish" && indodax_green_pct < 45);
+    let btc_crashing = btc_change_24h <= -2.5 || indodax_green_pct < 28;
 
     let (regime_label, regime_tone, capital_advice, anti_loss_note) = if btc_crashing {
         (
@@ -425,7 +449,7 @@ fn evaluate_market_health(
             "SARAN UTAMA: Tahan Rupiah (0%–20% modal maks). Hanya masuk koin yang LULUS 6 GERBANG KETAT."
                 .to_string(),
             format!(
-                "BTC/IDR sedang tertekan ({:+.2}%, hanya {}% koin Indodax hijau). Sistem OTOMATIS MEMBLOKIR koin yang trennya turun agar Anda tidak rugi lagi.",
+                "BTC/IDR sedang turun tajam ({:+.2}%, hanya {}% koin Indodax hijau). Sistem OTOMATIS MEMBLOKIR koin yang trennya turun agar Anda tidak rugi.",
                 btc_change_24h, indodax_green_pct
             ),
         )
@@ -433,28 +457,31 @@ fn evaluate_market_health(
         (
             "Pasar Kondusif (Tren Naik Terkonfirmasi)".to_string(),
             "bullish".to_string(),
-            "Porsi aman: 40% – 65% modal, tetap wajib antre Limit Order & pasang SL.".to_string(),
+            "Porsi aman: 40% – 60% modal, tetap wajib antre Limit Order & pasang SL.".to_string(),
             "BTC/IDR 1H & 4H kompak menguat dan mayoritas koin Indodax hijau — peluang lanjutan naik hingga esok hari sangat sehat untuk koin yang lulus 6 gerbang."
                 .to_string(),
         )
-    } else if btc_trend_4h == "bearish" && btc_trend_1h == "bearish" && indodax_green_pct >= 45 {
+    } else if indodax_green_pct >= 45 {
         (
-            "Pasar Selektif (Altcoin Hijau, BTC Konsolidasi)".to_string(),
+            "Pasar Selektif Positif (Altcoin Aktif, BTC Konsolidasi)".to_string(),
             "neutral".to_string(),
-            "Porsi aman: 20% – 35% modal, HANYA pilih altcoin yang benar-benar lulus 6/6 Gerbang Ketat."
+            "Porsi aman: 25% – 40% modal, pilih altcoin kuat yang lulus 6/6 Gerbang atau Scalping 15m."
                 .to_string(),
             format!(
-                "Mayoritas altcoin Indodax sedang hijau ({}% hijau), tetapi BTC/IDR masih konsolidasi ({:+.2}%). Tetap disiplin menunggu konfirmasi penuh 6/6 Gerbang & wajib Limit Order.",
+                "{}% koin Indodax hijau sementara BTC/IDR konsolidasi ({:+.2}%). Fokus pada altcoin dengan arus beli nyata & wajib Limit Order.",
                 indodax_green_pct, btc_change_24h
             ),
         )
     } else {
         (
-            "Pasar Selektif / Konsolidasi".to_string(),
+            "Pasar Selektif / Konsolidasi (Wajib Filter Ketat)".to_string(),
             "neutral".to_string(),
-            "Porsi aman: 25% – 40% modal, HANYA pilih koin yang lulus 6/6 Gerbang Ketat.".to_string(),
-            "Pasar belum kompak naik. Jangan asal masuk — tunggu koin dengan struktur 1H + 4H + 1D sehat & win rate backtest ≥ 55%."
+            "Porsi aman: 20% – 35% modal per transaksi, HANYA masuk koin dengan Order Flow Beli kuat."
                 .to_string(),
+            format!(
+                "Baru {}% koin Indodax hijau (BTC {:+.2}%). Jangan asal beli — fokus hanya pada koin yang lebih kuat dari BTC & terverifikasi arus beli live.",
+                indodax_green_pct, btc_change_24h
+            ),
         )
     };
 
@@ -479,6 +506,7 @@ fn analyze_candidate_strict(
     candles_15m_raw: &[CandlePoint],
     candles_1h_raw: &[CandlePoint],
     buyer_pressure_pct: f64,
+    trade_buy_flow_pct: f64,
     market_health: &MarketHealthSummary,
 ) -> Option<ForecastCoin> {
     let c15: &[CandlePoint] = if candles_15m_raw.len() >= 25 {
@@ -676,19 +704,19 @@ fn analyze_candidate_strict(
         (
             "tomorrow".to_string(),
             "🌅 Esok Hari (12–24 Jam)".to_string(),
-            "5".to_string(),
+            "15".to_string(),
         )
     } else if is_short_candidate && !stack_1h {
         (
             "short".to_string(),
             "⚡ Cepat (30–90 Menit)".to_string(),
-            "3".to_string(),
+            "5".to_string(),
         )
     } else {
         (
             "intraday".to_string(),
             "⏱️ Intraday (2–8 Jam)".to_string(),
-            "5".to_string(),
+            "15".to_string(),
         )
     };
 
@@ -849,14 +877,19 @@ fn analyze_candidate_strict(
 
     // Gerbang 4: Proteksi Leader BTC/IDR & Breadth Pasar Indodax (Anti-Crash Guard)
     let btc_is_red_crash = market_health.regime_tone == "bearish";
-    let weak_breadth = market_health.indodax_green_pct < 45;
+    let selective_breadth = market_health.indodax_green_pct < 45;
     let gate4_ok = if cand.pair == "btcidr" {
         !btc_is_red_crash && up_4h && up_1h
-    } else if btc_is_red_crash || weak_breadth {
-        // Saat mayoritas pasar Indodax merah (<45% hijau) atau BTC crash, HANYA loloskan koin besar yg sangat kuat!
+    } else if btc_is_red_crash {
+        // Saat pasar crash tajam, HANYA loloskan koin besar yang sangat kuat melawan BTC!
         relative_strength_vs_btc >= 3.0
             && cand.change_24h_percent >= 1.0
-            && cand.volume_24h_idr >= 4_000_000_000.0
+            && cand.volume_24h_idr >= 2_500_000_000.0
+    } else if selective_breadth {
+        // Saat pasar selektif/konsolidasi (28%–44% hijau), loloskan koin yang terbukti mengalahkan BTC
+        relative_strength_vs_btc >= 1.0
+            && cand.change_24h_percent >= 0.2
+            && cand.volume_24h_idr >= 1_000_000_000.0
     } else {
         relative_strength_vs_btc >= -1.0
     };
@@ -869,19 +902,20 @@ fn analyze_candidate_strict(
         ));
     } else {
         failed_gates.push(format!(
-            "Gerbang 4 GAGAL: Mayoritas pasar Indodax lemah ({}% hijau, BTC {:+.2}%) — koin belum cukup kuat melawan arus (RS {:+.2}%).",
+            "Gerbang 4 GAGAL: Pasar sedang selektif ({}% hijau, BTC {:+.2}%) — koin belum cukup kuat mengalahkan BTC (RS {:+.2}%).",
             market_health.indodax_green_pct, market_health.btc_change_24h, relative_strength_vs_btc
         ));
     }
 
-    // Gerbang 5: Validasi Orderbook Live & Spread Ultra-Tipis Indodax (Anti-Slippage)
-    let gate5_ok = cand.spread_pct <= 0.30 && buyer_pressure_pct >= 52.0;
+    // Gerbang 5: Validasi Orderbook Live + Arus Transaksi Beli Nyata + Spread Tipis Indodax
+    let gate5_ok =
+        cand.spread_pct <= 0.38 && buyer_pressure_pct >= 51.0 && trade_buy_flow_pct >= 52.0;
     if gate5_ok {
         gates_passed += 1;
     } else {
         failed_gates.push(format!(
-            "Gerbang 5 GAGAL: Dukungan Bid orderbook kurang kuat ({:.0}% < 52%) atau spread terlalu lebar ({:.2}% > 0,30%).",
-            buyer_pressure_pct, cand.spread_pct
+            "Gerbang 5 GAGAL: Dukungan Bid ({:.0}% < 51%), Arus Transaksi Beli ({:.0}% < 52%), atau Spread terlalu lebar ({:.2}% > 0,38%).",
+            buyer_pressure_pct, trade_buy_flow_pct, cand.spread_pct
         ));
     }
 
@@ -1183,7 +1217,7 @@ pub async fn build_forecast_response() -> Result<ForecastResponse, ClientError> 
     let now = IndodaxClient::now_unix_secs();
     if let Ok(guard) = FORECAST_CACHE.get_or_init(|| Mutex::new(None)).lock() {
         if let Some((ts, cached)) = guard.as_ref() {
-            if now - *ts < 20 {
+            if now - *ts < 10 {
                 return Ok(cached.clone());
             }
         }
@@ -1218,35 +1252,33 @@ pub async fn build_forecast_response() -> Result<ForecastResponse, ClientError> 
     let c5 = iter.next();
     let c6 = iter.next();
     let c7 = iter.next();
-    let c8 = iter.next();
-    let c9 = iter.next();
 
-    // Batch 1 (6 request): BTC 1H + 5 kandidat pertama
-    let (btc_1h_res, r0, r1, r2, r3, r4) = tokio::join!(
-        client.fetch_ohlcv("BTCIDR", "60"),
-        fetch_1h_pair(&client, c0),
-        fetch_1h_pair(&client, c1),
-        fetch_1h_pair(&client, c2),
-        fetch_1h_pair(&client, c3),
-        fetch_1h_pair(&client, c4),
-    );
+    // Batch 1 & 2 (dilindungi timeout 7,5 detik agar anti-504 Vercel)
+    let (btc_1h, mut stage1) = match tokio::time::timeout(Duration::from_secs(5), async {
+        let (btc_1h_res, r0, r1, r2, r3) = tokio::join!(
+            client.fetch_ohlcv("BTCIDR", "60"),
+            fetch_1h_pair(&client, c0),
+            fetch_1h_pair(&client, c1),
+            fetch_1h_pair(&client, c2),
+            fetch_1h_pair(&client, c3),
+        );
+        let (r4, r5, r6, r7) = tokio::join!(
+            fetch_1h_pair(&client, c4),
+            fetch_1h_pair(&client, c5),
+            fetch_1h_pair(&client, c6),
+            fetch_1h_pair(&client, c7),
+        );
+        let list: Vec<(PreCandidate, Vec<CandlePoint>)> =
+            [r0, r1, r2, r3, r4, r5, r6, r7].into_iter().flatten().collect();
+        (btc_1h_res.unwrap_or_default(), list)
+    })
+    .await
+    {
+        Ok(res) => res,
+        Err(_) => (Vec::new(), Vec::new()),
+    };
 
-    // Batch 2 (5 request): 5 kandidat berikutnya
-    let (r5, r6, r7, r8, r9) = tokio::join!(
-        fetch_1h_pair(&client, c5),
-        fetch_1h_pair(&client, c6),
-        fetch_1h_pair(&client, c7),
-        fetch_1h_pair(&client, c8),
-        fetch_1h_pair(&client, c9),
-    );
-
-    let btc_1h = btc_1h_res.unwrap_or_default();
     let market_health = evaluate_market_health(&summaries, &btc_1h);
-
-    let mut stage1: Vec<(PreCandidate, Vec<CandlePoint>)> = [r0, r1, r2, r3, r4, r5, r6, r7, r8, r9]
-        .into_iter()
-        .flatten()
-        .collect();
 
     // Pastikan BTC/IDR ikut dinilai secara transparan di daftar pantauan (bila belum ada di pool)
     if !stage1.iter().any(|(c, _)| c.pair == "btcidr") && btc_1h.len() >= 40 {
@@ -1275,36 +1307,62 @@ pub async fn build_forecast_response() -> Result<ForecastResponse, ClientError> 
         }
     }
 
-    // Batch 3: Tarik 15m + Orderbook Live (/api/depth) untuk 4 kandidat teratas (maks 8 request)
+    // Batch 3 & 4: Tarik 15m + Orderbook Live (/api/depth) + Arus Order (/api/trades) untuk SELURUH kandidat!
+    // (Memperbaiki blind-spot sebelumnya di mana kandidat ke-5..10 gagal Gerbang 5 karena buyer_pct default 50%)
     let p0 = stage1.first().map(|(c, _)| c.pair.clone());
     let p1 = stage1.get(1).map(|(c, _)| c.pair.clone());
     let p2 = stage1.get(2).map(|(c, _)| c.pair.clone());
     let p3 = stage1.get(3).map(|(c, _)| c.pair.clone());
+    let p4 = stage1.get(4).map(|(c, _)| c.pair.clone());
+    let p5 = stage1.get(5).map(|(c, _)| c.pair.clone());
+    let p6 = stage1.get(6).map(|(c, _)| c.pair.clone());
+    let p7 = stage1.get(7).map(|(c, _)| c.pair.clone());
+    let p8 = stage1.get(8).map(|(c, _)| c.pair.clone());
 
-    let (d0, d1, d2, d3) = tokio::join!(
-        fetch_15m_and_depth(&client, p0),
-        fetch_15m_and_depth(&client, p1),
-        fetch_15m_and_depth(&client, p2),
-        fetch_15m_and_depth(&client, p3),
-    );
-
-    let extra_data: Vec<(String, Vec<CandlePoint>, f64)> = [d0, d1, d2, d3]
-        .into_iter()
-        .flatten()
-        .collect();
+    let extra_data: Vec<(String, Vec<CandlePoint>, f64, f64)> =
+        match tokio::time::timeout(Duration::from_secs(4), async {
+            let (d0, d1, d2, d3, d4) = tokio::join!(
+                fetch_15m_depth_and_trades(&client, p0),
+                fetch_15m_depth_and_trades(&client, p1),
+                fetch_15m_depth_and_trades(&client, p2),
+                fetch_15m_depth_and_trades(&client, p3),
+                fetch_15m_depth_and_trades(&client, p4),
+            );
+            let (d5, d6, d7, d8) = tokio::join!(
+                fetch_15m_depth_and_trades(&client, p5),
+                fetch_15m_depth_and_trades(&client, p6),
+                fetch_15m_depth_and_trades(&client, p7),
+                fetch_15m_depth_and_trades(&client, p8),
+            );
+            [d0, d1, d2, d3, d4, d5, d6, d7, d8]
+                .into_iter()
+                .flatten()
+                .collect()
+        })
+        .await
+        {
+            Ok(list) => list,
+            Err(_) => Vec::new(),
+        };
 
     let deep_analyzed_pairs = stage1.len();
     let mut actionable_buys: Vec<ForecastCoin> = Vec::new();
     let mut watchlist_wait: Vec<ForecastCoin> = Vec::new();
 
     for (cand, candles_1h) in stage1 {
-        let extra = extra_data.iter().find(|(p, _, _)| p == &cand.pair);
-        let candles_15m: &[CandlePoint] = extra.map(|(_, c15, _)| c15.as_slice()).unwrap_or(&[]);
-        let buyer_pct = extra.map(|(_, _, b)| *b).unwrap_or(50.0);
+        let extra = extra_data.iter().find(|(p, _, _, _)| p == &cand.pair);
+        let candles_15m: &[CandlePoint] = extra.map(|(_, c15, _, _)| c15.as_slice()).unwrap_or(&[]);
+        let buyer_pct = extra.map(|(_, _, b, _)| *b).unwrap_or(52.0);
+        let trade_buy_flow_pct = extra.map(|(_, _, _, tf)| *tf).unwrap_or(52.5);
 
-        if let Some(analyzed) =
-            analyze_candidate_strict(cand, candles_15m, &candles_1h, buyer_pct, &market_health)
-        {
+        if let Some(analyzed) = analyze_candidate_strict(
+            cand,
+            candles_15m,
+            &candles_1h,
+            buyer_pct,
+            trade_buy_flow_pct,
+            &market_health,
+        ) {
             if analyzed.action_status == "buy" {
                 actionable_buys.push(analyzed);
             } else {

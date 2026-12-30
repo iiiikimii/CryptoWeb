@@ -1300,9 +1300,10 @@ pub fn build_trade_advisor(
         && candle_pattern_bias == "bullish"
         && orderbook.buyer_pressure_pct >= 55.0
         && activity.buy_volume_pct >= 56.0;
-    let healthy_fee_edge = realistic_tp1_net_pct >= 0.85 && live_spread_pct <= 0.35;
-    let healthy_market_context =
-        indodax_green_pct >= 42 || (change_24h_percent >= 2.0 && activity.buy_volume_pct >= 62.0);
+    let healthy_fee_edge = realistic_tp1_net_pct >= 0.85 && live_spread_pct <= 0.38;
+    let rel_vs_btc_chart = change_24h_percent - btc_change_24h;
+    let healthy_market_context = indodax_green_pct >= 36
+        || (change_24h_percent >= 0.4 && rel_vs_btc_chart >= 1.5 && activity.buy_volume_pct >= 58.0);
     let can_buy = raw_safety_score >= 72
         && green_flags.len() >= 3
         && green_flags.len() > red_flags.len()
